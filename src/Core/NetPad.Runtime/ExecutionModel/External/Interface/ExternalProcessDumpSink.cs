@@ -85,6 +85,30 @@ public class ExternalProcessDumpSink : IDumpSink
     {
         options ??= new DumpOptions();
 
+        // Only HTML has a representation for the container itself. Other formats get what it contains,
+        // and its later updates are written as new output.
+        if (!_isHtmlOutput && o is DumpContainer container)
+        {
+            container.WriteContent(
+                items =>
+                {
+                    // The title is for the container, so it is written once: above the first item, or
+                    // on its own when there is nothing to write it above.
+                    if (items.Count == 0 && options.Title != null)
+                    {
+                        ResultWrite(string.Empty, options);
+                    }
+
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        ResultWrite(items[i], i == 0 ? options : options with { Title = null });
+                    }
+                },
+                updatesFollow: true);
+
+            return;
+        }
+
         if (_isHtmlOutput && options.AppendNewLineToAllTextOutput == null)
         {
             // When using Dump() its implied that a new line is added to the end of it when rendered

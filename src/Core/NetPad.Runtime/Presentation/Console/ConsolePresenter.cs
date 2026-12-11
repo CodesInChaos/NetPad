@@ -23,35 +23,28 @@ public static class ConsolePresenter
         // Deep object graphs are unwieldy on the console
         var maxDepth = configuredMaxDepth > 10 ? 10 : (int)configuredMaxDepth;
 
-        _coloredOptions = new ConsoleDumpOptions
-        {
-            ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
-            MaxDepth = maxDepth,
-        };
+        _coloredOptions = CreateOptions();
 
-        _coloredMinimalOptions = new ConsoleDumpOptions
-        {
-            ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
-            MaxDepth = maxDepth,
-            Tables = { ShowRowSeparators = false, ShowTitles = false }
-        };
+        _coloredMinimalOptions = CreateOptions();
+        _coloredMinimalOptions.Tables.ShowRowSeparators = false;
+        _coloredMinimalOptions.Tables.ShowTitles = false;
 
         var plainTextStyles = StyleOptions.Plain;
         plainTextStyles.TableBorderType = TableBorder.Rounded; // Keep rounded table borders
 
-        _plainTextOptions = new ConsoleDumpOptions
-        {
-            ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
-            MaxDepth = maxDepth,
-            Styles = plainTextStyles
-        };
+        _plainTextOptions = CreateOptions();
+        _plainTextOptions.Styles = plainTextStyles;
 
-        _plainTextMinimalOptions = new ConsoleDumpOptions
+        _plainTextMinimalOptions = CreateOptions();
+        _plainTextMinimalOptions.Styles = plainTextStyles;
+        _plainTextMinimalOptions.Tables.ShowRowSeparators = false;
+        _plainTextMinimalOptions.Tables.ShowTitles = false;
+
+        ConsoleDumpOptions CreateOptions() => new()
         {
             ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
             MaxDepth = maxDepth,
-            Styles = plainTextStyles,
-            Tables = { ShowRowSeparators = false, ShowTitles = false }
+            Converters = { new DumpContainerConsoleConverter() }
         };
     }
 

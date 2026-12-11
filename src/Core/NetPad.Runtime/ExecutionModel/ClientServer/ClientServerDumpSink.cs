@@ -56,4 +56,9 @@ public class ClientServerDumpSink : IDumpSink
     {
         _ = _output?.WriteSqlAsync(o, options);
     }
+
+    public void ContainerWrite(DumpContainerUpdate update)
+    {
+        _ = _output?.WriteContainerUpdateAsync(update);
+    }
 }

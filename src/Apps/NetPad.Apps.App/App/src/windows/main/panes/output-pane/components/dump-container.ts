@@ -3,6 +3,7 @@ import {DisposableCollection, IDisposable, Util} from "@common";
 import {ResultControls} from "./result-controls";
 import {NavigationControls} from "./navigation-controls";
 import {UiUtil} from "@common/utils/ui-util";
+import {ScriptContainers} from "./script-containers";
 
 export class DumpContainer implements IDisposable {
     public readonly element: HTMLElement;
@@ -23,6 +24,10 @@ export class DumpContainer implements IDisposable {
     private scrollTop = 0;
     private disposables = new DisposableCollection();
 
+    // Updates the output of the DumpContainer objects a script dumped. Not to be confused with this
+    // class, which holds all the output of a script.
+    private scriptContainers: ScriptContainers;
+
     constructor(settings: Settings) {
         this.element = document.createElement("div");
         this.element.classList.add("dump-container");
@@ -35,6 +40,12 @@ export class DumpContainer implements IDisposable {
 
         this.resultControls = new ResultControls(this.element);
         this.disposables.add(() => this.resultControls.dispose());
+
+        this.scriptContainers = new ScriptContainers(
+            this.element,
+            () => this.renderQueue,
+            group => this.processGroup(group));
+        this.disposables.add(() => this.scriptContainers.clear(true));
 
         const token = UiUtil.confineSelectAllToElement(this.element);
         this.disposables.add(token);
@@ -61,6 +72,13 @@ export class DumpContainer implements IDisposable {
     }
 
     public appendOutput(output: ScriptOutput) {
+        // An update to a script's DumpContainer changes output that is already rendered. It does not
+        // take a place in the order of outputs.
+        if (output.containerUpdate) {
+            this.scriptContainers.update(output.containerUpdate, output.body ?? "");
+            return;
+        }
+
         // If output does not have an order
         if (!output.order || output.order <= 0) {
             this.appendHtml(output.body, output.elapsedMs);
@@ -112,6 +130,7 @@ export class DumpContainer implements IDisposable {
         template.innerHTML = html;
 
         this.beforeAppendHtml(template.content);
+        this.scriptContainers.bringUpToDate(template.content);
 
         if (elapsedMs !== undefined && elapsedMs !== null) {
             DumpContainer.stampElapsed(template.content, elapsedMs);
@@ -171,54 +190,9 @@ export class DumpContainer implements IDisposable {
     private processRenderQueue = Util.debounce(this, () => {
         const batch = [...this.renderQueue.splice(0)];
 
-        for (let iEl = 0; iEl < batch.length; iEl++) {
-            const group = batch[iEl];
-
-            if (group.classList.contains("code")) {
-                const codeEl = group.querySelector("code");
-                if (codeEl) {
-                    const lang = codeEl.getAttribute("language");
-                    const code = codeEl.textContent ?? "";
-
-                    if (code) {
-                        import("highlight.js/lib/common") // remove to a prop
-                            .then(m => m.default)
-                            .then(hljs => {
-                                codeEl.innerHTML = !lang || lang === "auto" || !hljs.autoDetection(lang)
-                                    ? hljs.highlightAuto(code).value
-                                    : hljs.highlight(code, {language: lang}).value;
-                            });
-                    }
-                }
-            } else if (group.classList.contains("error")) {
-                const first = group.childNodes[0];
-                const firstTextContent = first?.textContent
-                if (firstTextContent) {
-                    const ix = firstTextContent.indexOf(":");
-                    if (ix >= 0 && ix < firstTextContent.length - 1) {
-                        const partOne = firstTextContent.substring(0, ix);
-                        const partTwo = firstTextContent.substring(ix);
-
-                        const spanOne = document.createElement("span");
-                        spanOne.textContent = partOne;
-                        spanOne.classList.add("error-title");
-
-                        const spanTwo = document.createTextNode(partTwo);
-
-                        first.replaceWith(spanOne, spanTwo);
-                    }
-                }
-            } else if (group.lastElementChild?.tagName.toLowerCase() === "script") {
-                // Script tags cannot be injected as is, they must be recreated and appended to the DOM for
-                // them to execute.
-                const script = document.createElement("script");
-                const code = document.createTextNode(group.textContent ?? "");
-                script.appendChild(code);
-
-                // Replace the previous script
-                group.lastElementChild.remove();
-                group.appendChild(script);
-            }
+        // The groups inside a script's DumpContainer were processed when they were created.
+        for (const group of batch) {
+            this.processGroup(group);
         }
 
         if (batch.length === 0) {
@@ -234,6 +208,57 @@ export class DumpContainer implements IDisposable {
         this.afterAppendHtml();
     }, 5);
 
+    /**
+     * Finishes the rendering of a single output group: highlights code, formats errors and runs scripts.
+     */
+    private processGroup(group: Element) {
+        if (group.classList.contains("code")) {
+            const codeEl = group.querySelector("code");
+            if (codeEl) {
+                const lang = codeEl.getAttribute("language");
+                const code = codeEl.textContent ?? "";
+
+                if (code) {
+                    import("highlight.js/lib/common") // remove to a prop
+                        .then(m => m.default)
+                        .then(hljs => {
+                            codeEl.innerHTML = !lang || lang === "auto" || !hljs.autoDetection(lang)
+                                ? hljs.highlightAuto(code).value
+                                : hljs.highlight(code, {language: lang}).value;
+                        });
+                }
+            }
+        } else if (group.classList.contains("error")) {
+            const first = group.childNodes[0];
+            const firstTextContent = first?.textContent
+            if (firstTextContent) {
+                const ix = firstTextContent.indexOf(":");
+                if (ix >= 0 && ix < firstTextContent.length - 1) {
+                    const partOne = firstTextContent.substring(0, ix);
+                    const partTwo = firstTextContent.substring(ix);
+
+                    const spanOne = document.createElement("span");
+                    spanOne.textContent = partOne;
+                    spanOne.classList.add("error-title");
+
+                    const spanTwo = document.createTextNode(partTwo);
+
+                    first.replaceWith(spanOne, spanTwo);
+                }
+            }
+        } else if (group.lastElementChild?.tagName.toLowerCase() === "script") {
+            // Script tags cannot be injected as is, they must be recreated and appended to the DOM for
+            // them to execute.
+            const script = document.createElement("script");
+            const code = document.createTextNode(group.textContent ?? "");
+            script.appendChild(code);
+
+            // Replace the previous script
+            group.lastElementChild.remove();
+            group.appendChild(script);
+        }
+    }
+
     protected beforeClearOutput() {
         this.resultControls.dispose();
     }
@@ -245,6 +270,7 @@ export class DumpContainer implements IDisposable {
      */
     public clearOutput(reset = false) {
         this.beforeClearOutput();
+        this.scriptContainers.clear(reset);
         this.lastRenderedOutput = null;
         this.renderQueue.splice(0);
         this.element.innerHTML = "";

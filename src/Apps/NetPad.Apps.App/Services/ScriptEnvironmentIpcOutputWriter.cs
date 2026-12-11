@@ -23,6 +23,11 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
     /// <summary>The number of messages to send in a single batch.</summary>
     private const int SendMessageQueueBatchSize = 1000;
 
+    // Superseded dump container updates leave a batch again, so its size alone does not limit how many
+    // messages are taken off the queue for it. Canceled messages are not counted: they never enter a
+    // batch, and what is queued behind them should not have to wait for them.
+    internal const int MaxMessagesDequeuedPerBatch = SendMessageQueueBatchSize * 20;
+
     /// <summary>How often to process the message queue.</summary>
     private const int ProcessSendMessageQueueEveryMs = 50;
 
@@ -182,6 +187,15 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
                     break;
                 }
 
+                // Replacing the content of a dump container, or restyling it, does not add to the output,
+                // so it is not counted against the user output limit. A script may do it any number of
+                // times; only the latest one of each batch is sent, see DequeueBatch().
+                if (so.ContainerUpdate is { Mode: not DumpContainerUpdateMode.Append })
+                {
+                    QueueMessage(so, true);
+                    break;
+                }
+
                 if (HasReachedUserOutputMessageLimitForThisRun())
                 {
                     if (_sentOutputLimitReachedMessage) return;
@@ -258,17 +272,7 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
         {
             if (_sendMessageQueue.IsEmpty) return;
 
-            var messages = new List<IpcMessage>();
-
-            while (messages.Count <= SendMessageQueueBatchSize && _sendMessageQueue.TryDequeue(out var queuedMessage))
-            {
-                if (queuedMessage.CancellationToken.IsCancellationRequested)
-                {
-                    continue;
-                }
-
-                messages.Add(queuedMessage);
-            }
+            var messages = DequeueBatch();
 
             if (messages.Count == 0) return;
 
@@ -282,6 +286,77 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
         {
             StartSendMessageQueueTimer();
         }
+    }
+
+    /// <summary>
+    /// Takes the next batch of messages off the queue. An update to a dump container that a later update
+    /// in the batch supersedes is left out, so a script that updates a container in a tight loop sends
+    /// one message per batch instead of one per update.
+    /// </summary>
+    private List<IpcMessage> DequeueBatch()
+    {
+        // A message that was superseded is set to null, and left out at the end.
+        var messages = new List<IpcMessage?>();
+        var batchSize = 0;
+        var dequeued = 0;
+
+        // Where in the batch the updates of each container are
+        Dictionary<string, List<int>>? containerUpdateIndexes = null;
+
+        while (batchSize <= SendMessageQueueBatchSize
+               && dequeued < MaxMessagesDequeuedPerBatch
+               && _sendMessageQueue.TryDequeue(out var queuedMessage))
+        {
+            if (queuedMessage.CancellationToken.IsCancellationRequested)
+            {
+                continue;
+            }
+
+            dequeued++;
+
+            if (ContainerUpdateOf(queuedMessage) is { } update)
+            {
+                containerUpdateIndexes ??= [];
+
+                if (!containerUpdateIndexes.TryGetValue(update.ContainerId, out var indexes))
+                {
+                    containerUpdateIndexes[update.ContainerId] = indexes = [];
+                }
+
+                batchSize -= indexes.RemoveAll(index =>
+                {
+                    if (!update.Supersedes(ContainerUpdateOf(messages[index]!)!))
+                    {
+                        return false;
+                    }
+
+                    messages[index] = null;
+                    return true;
+                });
+
+                indexes.Add(messages.Count);
+            }
+
+            messages.Add(queuedMessage);
+            batchSize++;
+        }
+
+        var batch = new List<IpcMessage>(batchSize);
+
+        foreach (var message in messages)
+        {
+            if (message != null)
+            {
+                batch.Add(message);
+            }
+        }
+
+        return batch;
+    }
+
+    private static ScriptOutputContainerUpdate? ContainerUpdateOf(IpcMessage message)
+    {
+        return (message.Message as ScriptOutputEmittedEvent)?.Output.ContainerUpdate;
     }
 
     private void StartSendMessageQueueTimer()

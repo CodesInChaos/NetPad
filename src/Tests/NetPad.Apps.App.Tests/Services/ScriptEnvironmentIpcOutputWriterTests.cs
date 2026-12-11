@@ -109,6 +109,113 @@ public sealed class ScriptEnvironmentIpcOutputWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task ContainerUpdates_ReplacedByALaterOneInTheSameBatch_AreNotSent()
+    {
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+
+        await _writer.WriteAsync(ContainerUpdate("a", 1, DumpContainerUpdateMode.Replace));
+        await _writer.WriteAsync(ContainerUpdate("a", 2, DumpContainerUpdateMode.Append));
+        await _writer.WriteAsync(ContainerUpdate("b", 1, DumpContainerUpdateMode.Replace));
+        await _writer.WriteAsync(ContainerUpdate("a", 3, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("a", 4, DumpContainerUpdateMode.Replace));
+        await _writer.WriteAsync(ContainerUpdate("a", 5, DumpContainerUpdateMode.Append));
+        await _writer.ProcessSendMessageQueueAsync();
+
+        var sent = GetSentMessages()
+            .Select(m => Assert.IsType<ScriptOutputEmittedEvent>(m.Message).Output.ContainerUpdate!)
+            .Select(u => (u.ContainerId, u.Version));
+
+        Assert.Equal([("b", 1), ("a", 4), ("a", 5)], sent);
+    }
+
+    [Fact]
+    public async Task ContainerUpdates_ThatOnlyRestyle_AreNotSentWhenALaterUpdateIsInTheSameBatch()
+    {
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+
+        await _writer.WriteAsync(ContainerUpdate("a", 1, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("b", 1, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("a", 2, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("b", 2, DumpContainerUpdateMode.Append));
+        await _writer.ProcessSendMessageQueueAsync();
+
+        var sent = GetSentMessages()
+            .Select(m => Assert.IsType<ScriptOutputEmittedEvent>(m.Message).Output.ContainerUpdate!)
+            .Select(u => (u.ContainerId, u.Version));
+
+        Assert.Equal([("a", 2), ("b", 2)], sent);
+    }
+
+    [Fact]
+    public async Task ContainerUpdates_ThatKeepReplacingContent_DoNotKeepABatchFromBeingSent()
+    {
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+
+        const int max = ScriptEnvironmentIpcOutputWriter.MaxMessagesDequeuedPerBatch;
+
+        for (var version = 1; version <= max + 5; version++)
+        {
+            await _writer.WriteAsync(ContainerUpdate("a", version, DumpContainerUpdateMode.Replace));
+        }
+
+        await _writer.ProcessSendMessageQueueAsync();
+        Assert.Equal(max, Assert.Single(GetSentMessages().Select(VersionOf)));
+
+        await _writer.ProcessSendMessageQueueAsync();
+        Assert.Equal([max, max + 5], GetSentMessages().Select(VersionOf));
+
+        static long VersionOf(IpcMessage message) =>
+            Assert.IsType<ScriptOutputEmittedEvent>(message.Message).Output.ContainerUpdate!.Version;
+    }
+
+    [Fact]
+    public async Task SystemNotice_IsNotHeldBackByTheCanceledMessagesQueuedBeforeIt()
+    {
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+
+        for (var version = 1; version <= ScriptEnvironmentIpcOutputWriter.MaxMessagesDequeuedPerBatch + 5; version++)
+        {
+            await _writer.WriteAsync(ContainerUpdate("a", version, DumpContainerUpdateMode.Replace));
+        }
+
+        // Stopping cancels everything that is queued
+        await SetStatusAsync(ScriptStatus.Running, ScriptStatus.Stopping);
+        await _writer.WriteAsync(new ScriptOutput(ScriptOutputKind.Result, "Script stopped at: 12:00:00 AM"));
+
+        await _writer.ProcessSendMessageQueueAsync();
+
+        Assert.Contains(GetSentMessages(), message =>
+            Assert.IsType<ScriptOutputEmittedEvent>(message.Message).Output.Body?.Contains("stopped") == true);
+    }
+
+    [Fact]
+    public async Task ContainerUpdates_ThatReplaceContent_AreStillSentAfterTheOutputLimitIsReached()
+    {
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+
+        // More than the number of messages a run is allowed to output
+        for (var i = 0; i < 11000; i++)
+        {
+            await _writer.WriteAsync(new ScriptOutput(ScriptOutputKind.Result, 0, "<span>output</span>", ScriptOutputFormat.Html));
+        }
+
+        await _writer.WriteAsync(ContainerUpdate("a", 1, DumpContainerUpdateMode.Append));
+        await _writer.WriteAsync(ContainerUpdate("a", 2, DumpContainerUpdateMode.Replace));
+
+        // Messages are sent in batches
+        for (var i = 0; i < 20; i++)
+        {
+            await _writer.ProcessSendMessageQueueAsync();
+        }
+
+        var updates = GetSentMessages()
+            .Select(m => Assert.IsType<ScriptOutputEmittedEvent>(m.Message).Output.ContainerUpdate)
+            .Where(u => u != null);
+
+        Assert.Equal(2, Assert.Single(updates)!.Version);
+    }
+
+    [Fact]
     public async Task QueueDrain_InFlightWhenDisposed_CompletesWithoutThrowing()
     {
         var sendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -137,6 +244,14 @@ public sealed class ScriptEnvironmentIpcOutputWriterTests : IDisposable
         releaseSend.SetResult();
 
         await drain.WaitAsync(_messageTimeout);
+    }
+
+    private static ScriptOutput ContainerUpdate(string containerId, long version, DumpContainerUpdateMode mode)
+    {
+        return new ScriptOutput(ScriptOutputKind.Result, 0, "<div class=\"group text\">content</div>", ScriptOutputFormat.Html)
+        {
+            ContainerUpdate = new ScriptOutputContainerUpdate(containerId, version, mode)
+        };
     }
 
     private async Task SetStatusAsync(ScriptStatus oldStatus, ScriptStatus newStatus)

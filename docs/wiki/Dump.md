@@ -80,6 +80,68 @@ This is powered by the excellent [highlight.js](https://github.com/highlightjs/h
 exhaustive [list of languages](https://github.com/highlightjs/highlight.js?tab=readme-ov-file#supported-languages). You
 can also just use `auto` which will auto-detect the language.
 
+## Updating Output In Place
+
+Every call to `Dump()` adds new output. To change output that is already shown, dump a `DumpContainer` and
+change its content afterward:
+
+```csharp
+var progress = new DumpContainer().Dump("Progress");
+
+for (int i = 1; i <= 100; i++)
+{
+    progress.Content = $"Processed {i} of 100";
+    await Task.Delay(50);
+}
+
+progress.Content = "Done";
+```
+
+The content of a container can be anything you can `Dump()`:
+
+```csharp
+var latest = new DumpContainer("Waiting for data...").Dump("Latest orders");
+
+while (true)
+{
+    latest.Content = Orders.OrderByDescending(o => o.Date).Take(10).ToArray();
+    await Task.Delay(5000);
+}
+```
+
+| Member                                     | Description                                                                  |
+|--------------------------------------------|------------------------------------------------------------------------------|
+| `Content`                                  | Gets or sets what the container shows. Set to `null` to show nothing.         |
+| `UpdateContent(content, appendToExisting)` | Same as setting `Content`, optionally keeping what is already shown.         |
+| `AppendContent(content)`                   | Adds content below what the container already shows.                         |
+| `ClearContent()`                           | Empties the container.                                                       |
+| `Refresh()`                                | Dumps the current content again, after you changed an object it shows.      |
+| `Style`                                    | CSS declarations applied to the container, ex: `"color: green"`.             |
+
+A container can also be part of another object, which makes it possible to update a single cell of a table:
+
+```csharp
+var jobs = new[] { "Import", "Transform", "Export" }
+    .Select(name => new { Name = name, Status = new DumpContainer("Pending") })
+    .ToArray()
+    .Dump("Jobs");
+
+foreach (var job in jobs)
+{
+    job.Status.Content = "Running...";
+    await Task.Delay(1000);
+    job.Status.Style = "color: green";
+    job.Status.Content = "Done";
+}
+```
+
+> :bulb: A container does not count against the output limit of a script when its content is replaced, only
+> when content is appended to it.
+
+When a script runs in the [CLI](/wiki/CLI), output that was already written cannot change. A container that
+is dumped on its own prints its content, and each update is printed as new output. A container inside another
+object shows the content it had when the object was dumped.
+
 ## Media Files
 
 To dump media files, use the built-in `Image`, `Audio` and `Video` types from the `NetPad.Media` namespace.

@@ -23,7 +23,7 @@ internal class ExternalProcessOutputJsonWriter(Func<string, Task> writeToMainOut
     private static readonly JsonSerializerOptions _serializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter() },
+        Converters = { new JsonStringEnumConverter(), new DumpContainerJsonConverter() },
         ReferenceHandler = ReferenceHandler.IgnoreCycles,
         MaxDepth = 10
     };
@@ -133,6 +133,50 @@ internal class ExternalProcessOutputJsonWriter(Func<string, Task> writeToMainOut
         }
 
         return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    /// <summary>
+    /// Writes a <see cref="DumpContainer"/> that is part of another object as what it contains: nothing,
+    /// its one item, or an array of its items. JSON output cannot change once it is written, so there is
+    /// nothing else of the container to represent.
+    /// </summary>
+    private sealed class DumpContainerJsonConverter : JsonConverter<DumpContainer>
+    {
+        public override bool CanConvert(Type typeToConvert) => typeof(DumpContainer).IsAssignableFrom(typeToConvert);
+
+        public override DumpContainer Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void Write(Utf8JsonWriter writer, DumpContainer value, JsonSerializerOptions options)
+        {
+            value.WriteContent(
+                items =>
+                {
+                    if (items.Count == 0)
+                    {
+                        writer.WriteNullValue();
+                        return;
+                    }
+
+                    if (items.Count == 1)
+                    {
+                        JsonSerializer.Serialize(writer, items[0], items[0].GetType(), options);
+                        return;
+                    }
+
+                    writer.WriteStartArray();
+
+                    foreach (var item in items)
+                    {
+                        JsonSerializer.Serialize(writer, item, item.GetType(), options);
+                    }
+
+                    writer.WriteEndArray();
+                },
+                updatesFollow: false);
+        }
     }
 
     private static List<Dictionary<string, object?>> ConvertDataTable(DataTable dataTable)

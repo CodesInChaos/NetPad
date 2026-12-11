@@ -21,7 +21,7 @@ export class NavigationControls {
         const viewport = this.viewport;
         const viewportRect = viewport.getBoundingClientRect();
 
-        const groups = Array.from(viewport.querySelectorAll(".group"));
+        const groups = Array.from(this.dumpContainer.querySelectorAll(":scope > .group"));
         if (!groups.length) {
             return;
         }
@@ -50,7 +50,7 @@ export class NavigationControls {
         const viewport = this.viewport;
         const viewportRect = viewport.getBoundingClientRect();
 
-        const groups = Array.from(viewport.querySelectorAll(".group"));
+        const groups = Array.from(this.dumpContainer.querySelectorAll(":scope > .group"));
         if (!groups.length) {
             return;
         }

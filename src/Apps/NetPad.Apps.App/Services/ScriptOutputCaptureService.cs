@@ -4,6 +4,7 @@ using NetPad.Dtos;
 using NetPad.Events;
 using NetPad.IO;
 using NetPad.Presentation;
+using NetPad.Presentation.Html;
 using NetPad.Scripts;
 using NetPad.Scripts.Events;
 
@@ -100,7 +101,7 @@ public sealed class ScriptOutputCaptureService : IDisposable
 
         lock (context)
         {
-            output = new List<ScriptOutput>(context.Output);
+            output = DumpContainerHtmlUpdates.Fold(context.Output);
             errors = new List<string>(context.Errors);
             finalStatus = statusOverride ?? context.FinalStatus ?? HeadlessRunResult.StatusCompleted;
             durationMs = context.DurationMs;
@@ -197,6 +198,19 @@ public sealed class ScriptOutputCaptureService : IDisposable
                     {
                         Errors.Add(so.Body ?? string.Empty);
                         return;
+                    }
+
+                    // Only what a dump container ends up showing is worth capturing, so the updates
+                    // captured for it that this one supersedes are dropped.
+                    if (so.ContainerUpdate is { } update)
+                    {
+                        Output.RemoveAll(o =>
+                        {
+                            if (o.ContainerUpdate is not { } earlier || !update.Supersedes(earlier)) return false;
+
+                            _totalOutputSize -= o.Body?.Length ?? 0;
+                            return true;
+                        });
                     }
 
                     _totalOutputSize += so.Body?.Length ?? 0;
