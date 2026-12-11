@@ -78,8 +78,15 @@ export class ResultControls extends WithDisposables {
     }
 
     /**
+     * Brings a table up to date after rows were added to it. The rows must already be bound.
+     */
+    public rowsAdded(table: HTMLTableElement) {
+        this.classifyValues(table);
+    }
+
+    /**
      * Decides which columns of a table hold nothing but numbers, and marks every cell in them so
-     * they can align right.
+     * they can align right. Can run again after rows are added, which can make a column stop being numeric.
      */
     private classifyValues(table: HTMLTableElement) {
         if (table.tBodies.length === 0) return;
@@ -115,14 +122,12 @@ export class ResultControls extends WithDisposables {
         if (!isCollection) return;
 
         for (const [index, numeric] of numericColumns) {
-            if (!numeric) continue;
-
             for (const row of Array.from(table.querySelectorAll(":scope > tbody > tr"))) {
-                row.children[index]?.classList.add("numeric-column");
+                row.children[index]?.classList.toggle("numeric-column", numeric);
             }
 
             table.querySelector(":scope > thead > tr.table-data-header")
-                ?.children[index]?.classList.add("numeric-column");
+                ?.children[index]?.classList.toggle("numeric-column", numeric);
         }
     }
 

@@ -80,7 +80,8 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()))
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()))
             .Callback(() => _runScriptCalled.TrySetResult());
 
         _processManagerFactory = new Mock<IScriptHostProcessManagerFactory>();
@@ -211,7 +212,8 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()),
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()),
             Times.Never);
     }
 
@@ -263,7 +265,8 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()),
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()),
             Times.Never);
     }
 
@@ -318,7 +321,8 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()),
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()),
             Times.Once);
 
         await runner.StopScriptAsync();

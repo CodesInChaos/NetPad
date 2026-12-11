@@ -23,7 +23,8 @@ public interface IScriptHostProcessManager
         DirectoryPath scriptHostDepsDir,
         DirectoryPath scriptDir,
         FilePath scriptAssemblyPath,
-        string[] probingPaths);
+        string[] probingPaths,
+        bool incrementalOutput);
 
     /// <summary>Sends a message to the script-host.</summary>
     void Send<T>(T message) where T : class;

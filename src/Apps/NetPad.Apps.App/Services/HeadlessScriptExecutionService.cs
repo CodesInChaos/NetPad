@@ -7,6 +7,7 @@ using NetPad.DotNet;
 using NetPad.Dtos;
 using NetPad.Events;
 using NetPad.ExecutionModel;
+using NetPad.ExecutionModel.ClientServer;
 using NetPad.ExecutionModel.External;
 using NetPad.IO;
 using NetPad.Presentation;
@@ -115,8 +116,12 @@ public class HeadlessScriptExecutionService(
 
         captureService.StartCapture(scriptId, environment);
 
-        // Run through the environment (same as the GUI's RunScriptCommand)
-        await environment.RunAsync(new RunOptions());
+        // Run through the environment (same as the GUI's RunScriptCommand). The captured output is returned
+        // as it was emitted, so each dump has to be emitted whole.
+        var runOptions = new RunOptions();
+        runOptions.SetOption(new ClientServerScriptRunnerOptions { IncrementalOutput = false });
+
+        await environment.RunAsync(runOptions);
         await eventBus.PublishAsync(new ScriptRanEvent(environment));
 
         return await captureService.GetCapturedOutputAsync(scriptId, wait: true, timeoutMs, cancellationToken);

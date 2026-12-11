@@ -276,9 +276,14 @@ public static class HtmlExtensions
     {
         header.AddAndGetElement("span")
             .AddClass(serializer.SerializerOptions.CssClasses.ItemCount)
-            .AddEscapedText($"{(truncated ? "First " : string.Empty)}{count} {noun}");
+            .AddEscapedText(ItemCountText(count, noun, truncated));
 
         return header;
+    }
+
+    internal static string ItemCountText(int count, string noun, bool truncated)
+    {
+        return $"{(truncated ? "First " : string.Empty)}{count} {noun}";
     }
 
     private static bool IsNegative<T>(T value)

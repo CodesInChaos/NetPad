@@ -88,6 +88,7 @@ export class OutputPane extends Pane {
                             model.sqlDumpContainer.clearOutput(true);
                         } else {
                             model.inputRequest = null;
+                            model.resultsDumpContainer.endDumpsInParts();
                         }
                     }
                 }

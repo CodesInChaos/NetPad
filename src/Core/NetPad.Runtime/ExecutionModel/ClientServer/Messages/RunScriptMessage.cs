@@ -9,5 +9,6 @@ public record RunScriptMessage(
     string ScriptHostDepDirPath,
     string ScriptDirPath,
     string ScriptAssemblyPath,
-    string[] ProbingPaths
+    string[] ProbingPaths,
+    bool IncrementalOutput = true
 );

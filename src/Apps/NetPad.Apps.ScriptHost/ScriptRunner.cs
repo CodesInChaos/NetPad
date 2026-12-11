@@ -44,7 +44,8 @@ public class ScriptRunner
                 _userInputRequest = new TaskCompletionSource<string?>();
                 _ipcGateway.Send(new RequestUserInputMessage());
                 return _userInputRequest.Task.Result;
-            }
+            },
+            message.IncrementalOutput
         );
 
         if (_firstRun)

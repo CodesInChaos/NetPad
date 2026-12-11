@@ -85,6 +85,13 @@ public sealed class HtmlSerializer
 
     public List<HtmlConverter> Converters { get; }
 
+    /// <summary>
+    /// Called when the object being serialized is a collection, once its table has its headers and before
+    /// its first item is read. Lets the caller follow the rows as they are added. It is not called for
+    /// collections nested within the object being serialized.
+    /// </summary>
+    public Action<CollectionProgress>? RootCollectionStarted { get; set; }
+
 
     /// <summary>
     /// Serializes an object to a HTML DOM object tree.

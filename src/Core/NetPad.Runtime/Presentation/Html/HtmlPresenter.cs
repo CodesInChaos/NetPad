@@ -58,33 +58,104 @@ public static class HtmlPresenter
     {
         options ??= new DumpOptions();
 
-        bool isTitled = options.Title != null;
-
         if (!isError && output is Exception)
         {
             isError = true;
         }
 
-        // If output is already an HTML DOM element, do not serialize it.
-        if (output is not Node node)
+        Node node;
+
+        try
         {
-            try
-            {
-                if (options.CodeType != null && output is string code)
-                {
-                    node = TextNode.RawText(code);
-                }
-                else
-                {
-                    node = HtmlSerializer.Serialize(output, _htmlSerializerOptions);
-                }
-            }
-            catch (Exception ex)
-            {
-                node = HtmlSerializer.Serialize("Could not serialize object to HTML. " + ex, _htmlSerializerOptions);
-                isError = true;
-            }
+            node = SerializeToNode(output, options);
         }
+        catch (Exception ex)
+        {
+            node = SerializeFailure(ex);
+            isError = true;
+        }
+
+        return WrapInGroup(node, output, options, isError);
+    }
+
+    /// <summary>
+    /// Serializes output to HTML and hands it to <paramref name="onPart"/>.
+    /// <para>
+    /// Most output is handed over whole, as a single part. Output that is a collection which takes longer
+    /// than <paramref name="partInterval"/> to read is handed over in parts instead, so that the rows read
+    /// so far can be shown while the rest are still being read. The first part is then the HTML of the
+    /// whole output holding the rows read so far, and each part after it holds the rows read since.
+    /// </para>
+    /// <para>
+    /// If reading the collection fails after its first part was handed over, the output ends with the rows
+    /// read up to then, and the failure follows as an output of its own; a single part with index 0.
+    /// </para>
+    /// </summary>
+    /// <param name="output">The object to serialize.</param>
+    /// <param name="options">Dump options</param>
+    /// <param name="partInterval">How long to gather rows for before handing them over as a part.</param>
+    /// <param name="onPart">
+    /// Receives the parts, in order and one at a time. Parts other than the last are handed over from
+    /// another thread, while the calling thread waits for the collection's next item. The last part is
+    /// handed over on the calling thread, before this method returns.
+    /// </param>
+    public static void SerializeInParts(
+        object? output,
+        DumpOptions? options,
+        TimeSpan partInterval,
+        Action<HtmlPart> onPart)
+    {
+        ArgumentNullException.ThrowIfNull(onPart);
+
+        if (partInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(partInterval), "Must be greater than zero.");
+        }
+
+        new HtmlPartSerializer(output, options ?? new DumpOptions(), partInterval, onPart).Serialize();
+    }
+
+    /// <summary>
+    /// Serializes output to an HTML node, before it is wrapped in a group.
+    /// </summary>
+    /// <param name="output">The object to serialize.</param>
+    /// <param name="options">Dump options</param>
+    /// <param name="rootCollectionStarted">
+    /// Called if <paramref name="output"/> is a collection, before its first item is read.
+    /// </param>
+    internal static Node SerializeToNode(
+        object? output,
+        DumpOptions options,
+        Action<CollectionProgress>? rootCollectionStarted = null)
+    {
+        // If output is already an HTML DOM element, do not serialize it.
+        if (output is Node node)
+        {
+            return node;
+        }
+
+        if (options.CodeType != null && output is string code)
+        {
+            return TextNode.RawText(code);
+        }
+
+        var serializer = HtmlSerializer.Create(_htmlSerializerOptions);
+        serializer.RootCollectionStarted = rootCollectionStarted;
+
+        return serializer.Serialize(output, output?.GetType() ?? typeof(object));
+    }
+
+    internal static Node SerializeFailure(Exception exception)
+    {
+        return HtmlSerializer.Serialize("Could not serialize object to HTML. " + exception, _htmlSerializerOptions);
+    }
+
+    /// <summary>
+    /// Wraps serialized output in the group element that all output is presented in.
+    /// </summary>
+    internal static Element WrapInGroup(Node node, object? output, DumpOptions options, bool isError)
+    {
+        bool isTitled = options.Title != null;
 
         // ALL outputs are wrapped in a <div class="group"></div>
         var group = new Element("div").AddClass("group");

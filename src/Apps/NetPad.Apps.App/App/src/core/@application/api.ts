@@ -5802,6 +5802,8 @@ export class ScriptOutput implements IScriptOutput {
     format!: ScriptOutputFormat;
     /** Milliseconds between the start of user code and the moment this output was emitted. */
     elapsedMs?: number | undefined;
+    /** Set when this output is one part of a dump that is emitted in parts. Null for output emitted whole. */
+    part?: ScriptOutputPart | undefined;
 
     constructor(data?: IScriptOutput) {
         if (data) {
@@ -5819,6 +5821,7 @@ export class ScriptOutput implements IScriptOutput {
             this.body = _data["body"];
             this.format = _data["format"];
             this.elapsedMs = _data["elapsedMs"];
+            this.part = _data["part"] ? ScriptOutputPart.fromJS(_data["part"]) : <any>undefined;
         }
     }
 
@@ -5836,6 +5839,7 @@ export class ScriptOutput implements IScriptOutput {
         data["body"] = this.body;
         data["format"] = this.format;
         data["elapsedMs"] = this.elapsedMs;
+        data["part"] = this.part ? this.part.toJSON() : <any>undefined;
         return data;
     }
 
@@ -5859,11 +5863,82 @@ export interface IScriptOutput {
     format: ScriptOutputFormat;
     /** Milliseconds between the start of user code and the moment this output was emitted. */
     elapsedMs?: number | undefined;
+    /** Set when this output is one part of a dump that is emitted in parts. Null for output emitted whole. */
+    part?: ScriptOutputPart | undefined;
 }
 
 export type ScriptOutputKind = "Result" | "Sql" | "Error";
 
 export type ScriptOutputFormat = "Text" | "Html" | "Json";
+
+/** Describes an output that is one part of a dump. A dump of a collection that takes a while to read is emitted in parts, so that the rows read so far can be shown while the rest are still being read. */
+export class ScriptOutputPart implements IScriptOutputPart {
+    /** Identifies the dump this part belongs to. */
+    id!: string;
+    /** The position of this part within its dump, starting at 0. The body of the first part is the whole
+dump, holding the rows read so far. The body of each part after it is the table rows read since the
+part before. */
+    index!: number;
+    /** Whether this is the last part of its dump. */
+    isLast!: boolean;
+    /** The HTML of the item count the dump's table should show once this part is added to it. */
+    itemCountHtml?: string | undefined;
+
+    constructor(data?: IScriptOutputPart) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (<any>this)[property] = (<any>data)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.id = _data["id"];
+            this.index = _data["index"];
+            this.isLast = _data["isLast"];
+            this.itemCountHtml = _data["itemCountHtml"];
+        }
+    }
+
+    static fromJS(data: any): ScriptOutputPart {
+        data = typeof data === 'object' ? data : {};
+        let result = new ScriptOutputPart();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["id"] = this.id;
+        data["index"] = this.index;
+        data["isLast"] = this.isLast;
+        data["itemCountHtml"] = this.itemCountHtml;
+        return data;
+    }
+
+    clone(): ScriptOutputPart {
+        const json = this.toJSON();
+        let result = new ScriptOutputPart();
+        result.init(json);
+        return result;
+    }
+}
+
+/** Describes an output that is one part of a dump. A dump of a collection that takes a while to read is emitted in parts, so that the rows read so far can be shown while the rest are still being read. */
+export interface IScriptOutputPart {
+    /** Identifies the dump this part belongs to. */
+    id: string;
+    /** The position of this part within its dump, starting at 0. The body of the first part is the whole
+dump, holding the rows read so far. The body of each part after it is the table rows read since the
+part before. */
+    index: number;
+    /** Whether this is the last part of its dump. */
+    isLast: boolean;
+    /** The HTML of the item count the dump's table should show once this part is added to it. */
+    itemCountHtml?: string | undefined;
+}
 
 export class HeadlessRunRequest implements IHeadlessRunRequest {
     code!: string;
@@ -9197,7 +9272,7 @@ export interface IDataConnectionResourcesUpdateFailedEvent {
     error?: string | undefined;
 }
 
-/** Published when a data connection's cached resources are out of date and were removed. They are generated again the next time something uses the connection. */
+/** Published when a data connection's cached resources are out of date and were removed. */
 export class DataConnectionResourcesInvalidatedEvent implements IDataConnectionResourcesInvalidatedEvent {
     dataConnectionId!: string;
 
@@ -9237,7 +9312,7 @@ export class DataConnectionResourcesInvalidatedEvent implements IDataConnectionR
     }
 }
 
-/** Published when a data connection's cached resources are out of date and were removed. They are generated again the next time something uses the connection. */
+/** Published when a data connection's cached resources are out of date and were removed. */
 export interface IDataConnectionResourcesInvalidatedEvent {
     dataConnectionId: string;
 }
