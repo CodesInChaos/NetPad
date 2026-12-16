@@ -9197,7 +9197,7 @@ export interface IDataConnectionResourcesUpdateFailedEvent {
     error?: string | undefined;
 }
 
-/** Published when a data connection's cached resources are out of date and were removed. They are generated again the next time something uses the connection. */
+/** Published when a data connection's cached resources are out of date and were removed. */
 export class DataConnectionResourcesInvalidatedEvent implements IDataConnectionResourcesInvalidatedEvent {
     dataConnectionId!: string;
 
@@ -9237,7 +9237,7 @@ export class DataConnectionResourcesInvalidatedEvent implements IDataConnectionR
     }
 }
 
-/** Published when a data connection's cached resources are out of date and were removed. They are generated again the next time something uses the connection. */
+/** Published when a data connection's cached resources are out of date and were removed. */
 export interface IDataConnectionResourcesInvalidatedEvent {
     dataConnectionId: string;
 }
