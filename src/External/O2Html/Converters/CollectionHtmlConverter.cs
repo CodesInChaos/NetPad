@@ -58,16 +58,10 @@ public class CollectionHtmlConverter : HtmlConverter
 
         var table = new Table();
 
-        var enumerationResult = Enumerate.Max(enumerable, htmlSerializer.SerializerOptions.MaxCollectionSerializeLength, (item, _) =>
-        {
-            var tr = table.Body.AddAndGetRow();
-
-            htmlSerializer.SerializeWithinTableRow(tr, item, elementType, serializationScope);
-
-            if (!tr.Children.Any()) table.Body.RemoveChild(tr);
-        });
-
+        // The headers don't depend on the items, and are added first so that the table is complete
+        // while the items are being read.
         string headerRowText = GetHeaderRowText(enumerable, type);
+        Element infoHeader;
 
         if (HtmlSerializer.GetTypeCategory(elementType) == TypeCategory.SingleObject)
         {
@@ -87,26 +81,101 @@ public class CollectionHtmlConverter : HtmlConverter
 
             var infoHeaderRow = table.Head.InsertAndGetChild(0, new Element("tr"));
 
-            infoHeaderRow
+            infoHeader = infoHeaderRow
                 .AddClass(htmlSerializer.SerializerOptions.CssClasses.TableInfoHeader)
                 .SetTitle(type.GetReadableName(true))
                 .AddAndGetElement("th")
                 .SetAttribute("colspan", properties.Length.ToString())
-                .AddEscapedText(headerRowText)
-                .AddItemCount(htmlSerializer, enumerationResult.ItemsProcessed, "items", enumerationResult.CollectionLengthExceedsMax);
+                .AddEscapedText(headerRowText);
         }
         else
         {
-            table.Head
-                .AddAndGetHeading(headerRowText)
-                .AddItemCount(htmlSerializer, enumerationResult.ItemsProcessed, "items", enumerationResult.CollectionLengthExceedsMax);
+            infoHeader = table.Head.AddAndGetHeading(headerRowText);
 
             table.Head.ChildElements.Single()
                 .AddClass(htmlSerializer.SerializerOptions.CssClasses.TableInfoHeader)
                 .SetTitle(type.GetReadableName(true));
         }
 
+        var enumerationResult = AddRows(table, infoHeader, enumerable, _ => elementType, serializationScope, htmlSerializer);
+
         return (table, enumerationResult.ItemsProcessed);
+    }
+
+    /// <summary>
+    /// Reads a collection into a table, one row per item, and adds the number of items read to the
+    /// table's info header.
+    /// </summary>
+    /// <param name="table">The table to add rows to.</param>
+    /// <param name="infoHeader">The info header element to add the item count to.</param>
+    /// <param name="enumerable">The collection to read.</param>
+    /// <param name="getItemType">Gets the type to serialize an item as.</param>
+    /// <param name="serializationScope"></param>
+    /// <param name="htmlSerializer"></param>
+    protected EnumerationResult AddRows(
+        Table table,
+        Element infoHeader,
+        IEnumerable enumerable,
+        Func<object?, Type> getItemType,
+        SerializationScope serializationScope,
+        HtmlSerializer htmlSerializer)
+    {
+        var max = htmlSerializer.SerializerOptions.MaxCollectionSerializeLength;
+        var rootCollectionStarted = serializationScope.Depth == 0 ? htmlSerializer.RootCollectionStarted : null;
+        CollectionProgress? progress = null;
+
+        if (rootCollectionStarted != null)
+        {
+            // Someone is following this collection. The item count is there from the start and kept current,
+            // and the table is only changed under a lock, so that the follower can read the table while an
+            // item is being awaited.
+            progress = new CollectionProgress(table, infoHeader.AddAndGetItemCount(htmlSerializer, 0, "items", false));
+            rootCollectionStarted(progress);
+        }
+
+        var enumerationResult = Enumerate.Max(enumerable, max, (item, index) =>
+        {
+            // The row joins the table only once the item is serialized, so that the table never holds a
+            // row that is half done, even if serializing the item fails.
+            var tr = new TableRow();
+
+            htmlSerializer.SerializeWithinTableRow(tr, item, getItemType(item), serializationScope);
+
+            if (progress == null)
+            {
+                AddRow(tr);
+                return;
+            }
+
+            // Serializing an item can take a while, so the lock is only held to add the finished row.
+            lock (progress.SyncRoot)
+            {
+                AddRow(tr);
+                progress.SetItemCount(index + 1, false);
+            }
+        });
+
+        int count = enumerationResult.ItemsProcessed;
+        bool truncated = enumerationResult.CollectionLengthExceedsMax;
+
+        if (progress == null)
+        {
+            infoHeader.AddItemCount(htmlSerializer, count, "items", truncated);
+        }
+        else
+        {
+            lock (progress.SyncRoot)
+            {
+                progress.SetItemCount(count, truncated);
+            }
+        }
+
+        return enumerationResult;
+
+        void AddRow(TableRow tr)
+        {
+            if (tr.Children.Any()) table.Body.AddChild(tr);
+        }
     }
 
     protected string GetHeaderRowText(IEnumerable collection, Type collectionType)
