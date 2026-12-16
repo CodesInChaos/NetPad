@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 using NetPad.DotNet.References;
@@ -63,30 +64,95 @@ public partial class DotNetCSharpProject
         throw new InvalidOperationException($"Unhandled reference type: {reference.GetType().FullName}");
     }
 
+    /// <summary>
+    /// Adds references to this project. Assembly files are written to the project file together, so adding many
+    /// of them costs one rewrite of the file and not one each.
+    /// </summary>
+    /// <param name="references">The references to add.</param>
+    /// <remarks>
+    /// A reference that cannot be added does not keep the others from being added: an assembly file that cannot be
+    /// read is left out, as is a package that cannot be restored. The failures are thrown once the rest are added,
+    /// as they are if there is one and in an <see cref="AggregateException"/> if there are more.
+    /// </remarks>
     public async Task AddReferencesAsync(IEnumerable<Reference> references)
     {
-        foreach (var reference in references)
-        {
-            await AddReferenceAsync(reference);
-        }
-    }
+        var all = references.ToArray();
+        var failures = new List<ExceptionDispatchInfo?>();
 
-    public async Task RemoveReferencesAsync(IEnumerable<Reference> references)
-    {
-        foreach (var reference in references)
+        // Assembly files first. Adding them only touches the project file, where adding a package runs the dotnet
+        // CLI and can fail for reasons that have nothing to do with them.
+        try
         {
-            await RemoveReferenceAsync(reference);
+            await AddAssemblyFileReferencesAsync(all.OfType<AssemblyFileReference>());
         }
+        catch (Exception ex)
+        {
+            failures.Add(ExceptionDispatchInfo.Capture(ex));
+        }
+
+        foreach (var reference in all)
+        {
+            if (reference is AssemblyFileReference)
+            {
+                continue;
+            }
+
+            try
+            {
+                await AddReferenceAsync(reference);
+            }
+            catch (Exception ex)
+            {
+                failures.Add(ExceptionDispatchInfo.Capture(ex));
+            }
+        }
+
+        ThrowIfAny(failures.ToArray());
     }
 
     /// <summary>
-    /// Adds an assembly file reference to the project.
+    /// Removes references from this project. Assembly files are removed from the project file together, so
+    /// removing many of them costs one rewrite of the file and not one each.
     /// </summary>
-    /// <param name="reference">The assembly reference to add.</param>
-    /// <exception cref="FormatException">Thrown if the project file XML is not formatted properly.</exception>
-    private async Task AddAssemblyFileReferenceAsync(AssemblyFileReference reference)
+    /// <param name="references">The references to remove.</param>
+    public async Task RemoveReferencesAsync(IEnumerable<Reference> references)
     {
-        if (_references.Contains(reference))
+        var assemblyFileReferences = new List<AssemblyFileReference>();
+
+        foreach (var reference in references)
+        {
+            if (reference is AssemblyFileReference assemblyFileReference)
+            {
+                assemblyFileReferences.Add(assemblyFileReference);
+            }
+            else
+            {
+                await RemoveReferenceAsync(reference);
+            }
+        }
+
+        await RemoveAssemblyFileReferencesAsync(assemblyFileReferences);
+    }
+
+    private Task AddAssemblyFileReferenceAsync(AssemblyFileReference reference)
+    {
+        return AddAssemblyFileReferencesAsync([reference]);
+    }
+
+    private Task RemoveAssemblyFileReferenceAsync(AssemblyFileReference reference)
+    {
+        return RemoveAssemblyFileReferencesAsync([reference]);
+    }
+
+    /// <summary>
+    /// Adds assembly file references to the project.
+    /// </summary>
+    /// <param name="references">The assembly references to add.</param>
+    /// <exception cref="FormatException">Thrown if the project file XML is not formatted properly.</exception>
+    private async Task AddAssemblyFileReferencesAsync(IEnumerable<AssemblyFileReference> references)
+    {
+        var toAdd = references.Where(reference => !_references.Contains(reference)).Distinct().ToArray();
+        if (toAdd.Length == 0)
         {
             return;
         }
@@ -95,11 +161,19 @@ public partial class DotNetCSharpProject
 
         try
         {
-            string assemblyPath = reference.AssemblyPath;
+            var failures = await AddAssembliesToProjectAsync(
+                toAdd.Select(reference => new FilePath(reference.AssemblyPath)).ToArray());
 
-            await AddAssemblyToProjectAsync(assemblyPath);
+            // Only what made it into the project file counts as referenced
+            for (var i = 0; i < toAdd.Length; i++)
+            {
+                if (failures[i] == null)
+                {
+                    _references.Add(toAdd[i]);
+                }
+            }
 
-            _references.Add(reference);
+            ThrowIfAny(failures);
         }
         finally
         {
@@ -108,13 +182,14 @@ public partial class DotNetCSharpProject
     }
 
     /// <summary>
-    /// Removes an assembly file reference from the project.
+    /// Removes assembly file references from the project.
     /// </summary>
-    /// <param name="reference">The assembly reference to remove.</param>
+    /// <param name="references">The assembly references to remove.</param>
     /// <exception cref="FormatException">Thrown if the project file XML is not formatted properly.</exception>
-    private async Task RemoveAssemblyFileReferenceAsync(AssemblyFileReference reference)
+    private async Task RemoveAssemblyFileReferencesAsync(IEnumerable<AssemblyFileReference> references)
     {
-        if (!_references.Contains(reference))
+        var toRemove = references.Where(reference => _references.Contains(reference)).Distinct().ToArray();
+        if (toRemove.Length == 0)
         {
             return;
         }
@@ -123,11 +198,12 @@ public partial class DotNetCSharpProject
 
         try
         {
-            var assemblyPath = reference.AssemblyPath;
+            await RemoveAssembliesFromProjectAsync(toRemove.Select(reference => new FilePath(reference.AssemblyPath)));
 
-            await RemoveAssemblyFromProjectAsync(assemblyPath);
-
-            _references.Remove(reference);
+            foreach (var reference in toRemove)
+            {
+                _references.Remove(reference);
+            }
         }
         finally
         {
@@ -325,43 +401,23 @@ public partial class DotNetCSharpProject
 
     private async Task AddAssemblyToProjectAsync(FilePath assemblyPath)
     {
-        var xmlDoc = XDocument.Load(ProjectFilePath.Path);
-
-        var root = xmlDoc.Elements("Project").FirstOrDefault();
-
-        if (root == null)
-        {
-            throw new FormatException("Project XML file is not formatted correctly.");
-        }
-
-        // Check if it is already added
-        if (FindAssemblyReferenceElement(assemblyPath, xmlDoc) != null)
-        {
-            return;
-        }
-
-        var referenceGroup = root.Elements("ItemGroup").FirstOrDefault(g => g.Elements("Reference").Any());
-
-        if (referenceGroup == null)
-        {
-            referenceGroup = new XElement("ItemGroup");
-            root.Add(referenceGroup);
-        }
-
-        var referenceElement = new XElement("Reference");
-
-        referenceElement.SetAttributeValue("Include", AssemblyName.GetAssemblyName(assemblyPath.Path).FullName);
-
-        var hintPathElement = new XElement("HintPath");
-        hintPathElement.SetValue(assemblyPath);
-        referenceElement.Add(hintPathElement);
-
-        referenceGroup.Add(referenceElement);
-
-        await File.WriteAllTextAsync(ProjectFilePath.Path, xmlDoc.ToString());
+        ThrowIfAny(await AddAssembliesToProjectAsync([assemblyPath]));
     }
 
-    private async Task RemoveAssemblyFromProjectAsync(FilePath assemblyPath)
+    private Task RemoveAssemblyFromProjectAsync(FilePath assemblyPath)
+    {
+        return RemoveAssembliesFromProjectAsync([assemblyPath]);
+    }
+
+    /// <summary>
+    /// Adds assemblies to the project file, writing the file once. An assembly that cannot be read does not keep
+    /// the others from being added.
+    /// </summary>
+    /// <returns>
+    /// For each assembly, in the order given: why it could not be added, or <c>null</c> if it is in the project
+    /// file now.
+    /// </returns>
+    private async Task<ExceptionDispatchInfo?[]> AddAssembliesToProjectAsync(IReadOnlyList<FilePath> assemblyPaths)
     {
         var xmlDoc = XDocument.Load(ProjectFilePath.Path);
 
@@ -372,16 +428,107 @@ public partial class DotNetCSharpProject
             throw new FormatException("Project XML file is not formatted correctly.");
         }
 
-        var referenceElementToRemove = FindAssemblyReferenceElement(assemblyPath, xmlDoc);
+        var failures = new ExceptionDispatchInfo?[assemblyPaths.Count];
+        var changed = false;
 
-        if (referenceElementToRemove == null)
+        for (var i = 0; i < assemblyPaths.Count; i++)
         {
-            return;
+            var assemblyPath = assemblyPaths[i];
+
+            // Check if it is already added
+            if (FindAssemblyReferenceElement(assemblyPath, xmlDoc) != null)
+            {
+                continue;
+            }
+
+            string assemblyFullName;
+
+            try
+            {
+                assemblyFullName = AssemblyName.GetAssemblyName(assemblyPath.Path).FullName;
+            }
+            catch (Exception ex)
+            {
+                failures[i] = ExceptionDispatchInfo.Capture(ex);
+                continue;
+            }
+
+            var referenceGroup = root.Elements("ItemGroup").FirstOrDefault(g => g.Elements("Reference").Any());
+
+            if (referenceGroup == null)
+            {
+                referenceGroup = new XElement("ItemGroup");
+                root.Add(referenceGroup);
+            }
+
+            var referenceElement = new XElement("Reference");
+
+            referenceElement.SetAttributeValue("Include", assemblyFullName);
+
+            var hintPathElement = new XElement("HintPath");
+            hintPathElement.SetValue(assemblyPath);
+            referenceElement.Add(hintPathElement);
+
+            referenceGroup.Add(referenceElement);
+            changed = true;
         }
 
-        referenceElementToRemove.Remove();
+        if (changed)
+        {
+            await File.WriteAllTextAsync(ProjectFilePath.Path, xmlDoc.ToString());
+        }
 
-        await File.WriteAllTextAsync(ProjectFilePath.Path, xmlDoc.ToString());
+        return failures;
+    }
+
+    private static void ThrowIfAny(ExceptionDispatchInfo?[] failures)
+    {
+        var failed = failures.OfType<ExceptionDispatchInfo>().ToArray();
+
+        if (failed.Length == 1)
+        {
+            failed[0].Throw();
+        }
+
+        if (failed.Length > 1)
+        {
+            // One of them can itself be several failures put together
+            throw new AggregateException(failed
+                .Select(failure => failure.SourceException)
+                .SelectMany(exception => exception is AggregateException aggregate
+                    ? aggregate.InnerExceptions.AsEnumerable()
+                    : [exception]));
+        }
+    }
+
+    private async Task RemoveAssembliesFromProjectAsync(IEnumerable<FilePath> assemblyPaths)
+    {
+        var xmlDoc = XDocument.Load(ProjectFilePath.Path);
+
+        var root = xmlDoc.Elements("Project").FirstOrDefault();
+
+        if (root == null)
+        {
+            throw new FormatException("Project XML file is not formatted correctly.");
+        }
+
+        var changed = false;
+
+        foreach (var assemblyPath in assemblyPaths)
+        {
+            var referenceElementToRemove = FindAssemblyReferenceElement(assemblyPath, xmlDoc);
+
+            if (referenceElementToRemove != null)
+            {
+                referenceElementToRemove.Remove();
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            await File.WriteAllTextAsync(ProjectFilePath.Path, xmlDoc.ToString());
+        }
     }
 
     /// <summary>
