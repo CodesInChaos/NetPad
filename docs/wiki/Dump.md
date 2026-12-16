@@ -80,6 +80,28 @@ This is powered by the excellent [highlight.js](https://github.com/highlightjs/h
 exhaustive [list of languages](https://github.com/highlightjs/highlight.js?tab=readme-ov-file#supported-languages). You
 can also just use `auto` which will auto-detect the language.
 
+## Slow Sequences
+
+When you dump a sequence that takes a while to produce its items, its rows are added to the output as the items are
+read, so you don't have to wait for the sequence to end to see them. The item count grows along with the rows and is
+followed by `…` until the sequence ends.
+
+```csharp
+Counter().Dump();
+
+static IEnumerable<int> Counter()
+{
+    for (int i = 0; i < 100; i++)
+    {
+        yield return i;
+        Thread.Sleep(100);
+    }
+}
+```
+
+`Dump()` still returns only once the whole sequence has been read. Anything dumped while it is being read, like output
+from within the sequence itself, is shown below it.
+
 ## Media Files
 
 To dump media files, use the built-in `Image`, `Audio` and `Video` types from the `NetPad.Media` namespace.

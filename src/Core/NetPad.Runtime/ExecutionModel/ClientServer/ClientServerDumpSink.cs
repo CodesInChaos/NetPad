@@ -19,10 +19,19 @@ public class ClientServerDumpSink : IDumpSink
 
     public static ClientServerDumpSink Instance => _instance.Value;
 
-    public void RedirectStdIO(Func<string, Task> onWrite, Func<string?> onRequestInput)
+    /// <summary>
+    /// Redirects the script's output and input.
+    /// </summary>
+    /// <param name="onWrite">Receives each output the script emits.</param>
+    /// <param name="onRequestInput">Called when the script asks for user input.</param>
+    /// <param name="incrementalOutput">
+    /// Whether a dump of a collection that takes a while to read is emitted in parts, as its items are
+    /// read, instead of all at once when the collection ends.
+    /// </param>
+    public void RedirectStdIO(Func<string, Task> onWrite, Func<string?> onRequestInput, bool incrementalOutput = true)
     {
         _isHtmlOutput = true;
-        _output = new ClientServerOutputHtmlWriter(async str => await onWrite(str));
+        _output = new ClientServerOutputHtmlWriter(async str => await onWrite(str), incrementalOutput);
 
         Console.SetOut(new ActionTextWriter((value, appendNewLine) =>
             ResultWrite(value, new DumpOptions(AppendNewLineToAllTextOutput: appendNewLine))));

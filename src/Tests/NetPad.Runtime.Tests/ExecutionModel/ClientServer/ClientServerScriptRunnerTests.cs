@@ -80,7 +80,8 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()))
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()))
             .Callback(() => _runScriptCalled.TrySetResult());
 
         _processManagerFactory = new Mock<IScriptHostProcessManagerFactory>();
@@ -211,7 +212,8 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()),
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()),
             Times.Never);
     }
 
@@ -263,7 +265,8 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()),
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()),
             Times.Never);
     }
 
@@ -318,7 +321,39 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
-                It.IsAny<string[]>()),
+                It.IsAny<string[]>(),
+                It.IsAny<bool>()),
+            Times.Once);
+
+        await runner.StopScriptAsync();
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Run_TellsTheScriptHostWhetherToEmitOutputInParts(bool? incrementalOutput, bool expected)
+    {
+        SetupCompilationSuccess();
+        using var runner = CreateRunner();
+        var runOptions = new RunOptions();
+
+        if (incrementalOutput != null)
+        {
+            runOptions.SetOption(new ClientServerScriptRunnerOptions { IncrementalOutput = incrementalOutput.Value });
+        }
+
+        _ = runner.RunScriptAsync(runOptions);
+        await WaitForRunScriptCalled();
+
+        _processManager.Verify(
+            pm => pm.RunScript(
+                It.IsAny<Guid>(),
+                It.IsAny<DirectoryPath>(),
+                It.IsAny<DirectoryPath>(),
+                It.IsAny<FilePath>(),
+                It.IsAny<string[]>(),
+                expected),
             Times.Once);
 
         await runner.StopScriptAsync();
