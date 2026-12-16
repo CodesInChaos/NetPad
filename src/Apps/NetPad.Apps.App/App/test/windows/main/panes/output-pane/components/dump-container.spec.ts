@@ -27,6 +27,18 @@ describe("DumpContainer", () => {
         expect(row.querySelector(".dump-elapsed")!.textContent).toBe("at 12 ms");
     });
 
+    test("takes output that is followed while it is not on the page", () => {
+        // The output of a script is only on the page while that script is the one that is shown
+        expect(container.element.parentElement).toBeNull();
+        container.scrollOnOutput = true;
+
+        show(`<div class="group text">Hello</div>`, 1);
+        show(`<div class="group text"> world</div>`, 2);
+        show(`<div class="group"><table><tbody></tbody></table></div>`, 3);
+
+        expect(Array.from(container.element.children, child => child.textContent)).toEqual(["Hello world", ""]);
+    });
+
     test("does not stamp output without a type line", () => {
         show(`<div class="group text">Hello</div>`, 12);
 

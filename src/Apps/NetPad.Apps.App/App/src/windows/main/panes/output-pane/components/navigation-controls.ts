@@ -9,16 +9,25 @@ export class NavigationControls {
         // this.watchNavigationControls();
     }
 
-    private get viewport(): Element {
-        return this.dumpContainer.parentElement!;
+    // The element the output scrolls in. There is none while the output is not on the page, which is
+    // the case for the output of every script but the one that is shown.
+    private get viewport(): Element | null {
+        return this.dumpContainer.parentElement;
     }
 
     public navigateTop() {
-        this.viewport.scrollTop = 0;
+        const viewport = this.viewport;
+        if (viewport) {
+            viewport.scrollTop = 0;
+        }
     }
 
     public navigateUp() {
         const viewport = this.viewport;
+        if (!viewport) {
+            return;
+        }
+
         const viewportRect = viewport.getBoundingClientRect();
 
         const groups = Array.from(viewport.querySelectorAll(".group"));
@@ -48,6 +57,10 @@ export class NavigationControls {
 
     public navigateDown() {
         const viewport = this.viewport;
+        if (!viewport) {
+            return;
+        }
+
         const viewportRect = viewport.getBoundingClientRect();
 
         const groups = Array.from(viewport.querySelectorAll(".group"));
@@ -71,7 +84,10 @@ export class NavigationControls {
     }
 
     public navigateBottom() {
-        this.viewport.scrollTop = this.viewport.scrollHeight;
+        const viewport = this.viewport;
+        if (viewport) {
+            viewport.scrollTop = viewport.scrollHeight;
+        }
     }
 
     private elementIsVisibleInViewport(viewportElement: Element, viewportRect: DOMRect, el: Element, partiallyVisible = false) {
