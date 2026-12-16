@@ -24,7 +24,9 @@ namespace NetPad.Presentation;
 /// </summary>
 /// <remarks>
 /// Outputs that cannot change what they have already written (the console, JSON and HTML document outputs
-/// of the CLI) write each update as new output instead.
+/// of the CLI) write each update as new output instead. The console and JSON outputs do so only for a
+/// container that was dumped on its own; one that is part of another object is written as the content
+/// it had at that moment.
 /// </remarks>
 public class DumpContainer
 {
@@ -42,6 +44,9 @@ public class DumpContainer
     // version of the last update that thread made.
     private int _writerThreadId;
     private long _lastVersionOfWriter;
+
+    // The containers whose content the current thread is in the middle of writing, see WriteContent().
+    [ThreadStatic] private static HashSet<DumpContainer>? _contentBeingWritten;
 
     private readonly List<object> _items = [];
     private string? _style;
@@ -177,6 +182,51 @@ public class DumpContainer
         {
             _dumped = true;
             return new DumpContainerSnapshot(_version, _items.ToArray(), _style);
+        }
+    }
+
+    /// <summary>
+    /// Has <paramref name="write"/> write what the container shows right now, for an output that has no
+    /// representation for the container itself and writes its content in its place.
+    /// </summary>
+    /// <param name="write">
+    /// Writes the content it is given. A container that contains itself would be written without end, so
+    /// it is given no content when the current thread is already writing the content of this container.
+    /// </param>
+    /// <param name="updatesFollow">
+    /// If true, changes made to the container after this call are sent to the output as updates.
+    /// </param>
+    internal void WriteContent(Action<IReadOnlyList<object>> write, bool updatesFollow)
+    {
+        _contentBeingWritten ??= [];
+
+        if (!_contentBeingWritten.Add(this))
+        {
+            write([]);
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<object> items;
+
+            if (updatesFollow)
+            {
+                items = TakeSnapshotForOutput().Items;
+            }
+            else
+            {
+                lock (_stateLock)
+                {
+                    items = _items.ToArray();
+                }
+            }
+
+            write(items);
+        }
+        finally
+        {
+            _contentBeingWritten.Remove(this);
         }
     }
 

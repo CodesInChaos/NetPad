@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using NetPad.Common;
 using NetPad.ExecutionModel.ClientServer;
+using NetPad.ExecutionModel.External.Interface;
 using NetPad.Presentation;
 using NetPad.Presentation.Html;
 
@@ -221,6 +222,16 @@ public class DumpContainerTests : IDisposable
         // No heading per property of the container
         Assert.DoesNotContain(nameof(DumpContainer.Content), html);
         Assert.DoesNotContain(nameof(DumpContainer.Style), html);
+    }
+
+    [Fact]
+    public void AContainerThatContainsItselfIsWrittenOnceByAnOutputThatCannotUpdate()
+    {
+        var container = new DumpContainer();
+        container.Content = container;
+
+        // Returns, instead of writing the container's content without end
+        ExternalProcessDumpSink.Instance.ResultWrite(container);
     }
 
     [Fact]

@@ -15,6 +15,8 @@ public class ExternalProcessOutputHtmlWriter(Func<string, Task> writeToMainOut, 
     private uint _resultOutputCounter;
     private uint _sqlOutputCounter;
 
+    public bool WritesTitles => true;
+
     public async Task WriteResultAsync(object? output, DumpOptions? options = null)
     {
         options ??= new DumpOptions();

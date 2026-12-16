@@ -138,6 +138,11 @@ foreach (var job in jobs)
 > :bulb: A container does not count against the output limit of a script when its content is replaced, only
 > when content is appended to it.
 
+When a script runs in the [CLI](/wiki/CLI), output that was already written cannot change. A container that
+is dumped on its own prints its content, and each update is printed as new output. A container inside another
+object shows the content it had when the object was dumped; its updates are printed as new output only when
+the output format is HTML.
+
 ## Media Files
 
 To dump media files, use the built-in `Image`, `Audio` and `Video` types from the `NetPad.Media` namespace.

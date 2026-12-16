@@ -8,6 +8,8 @@ namespace NetPad.ExecutionModel.External.Interface;
 /// </summary>
 internal class ExternalProcessOutputConsoleWriter(bool plainText, bool minimal) : IExternalProcessOutputWriter
 {
+    public bool WritesTitles => true;
+
     public Task WriteResultAsync(object? output, DumpOptions? options = null)
     {
         options ??= new DumpOptions();

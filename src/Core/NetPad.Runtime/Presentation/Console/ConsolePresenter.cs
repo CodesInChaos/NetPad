@@ -23,36 +23,36 @@ public static class ConsolePresenter
         // Deep object graphs are unwieldy on the console
         var maxDepth = configuredMaxDepth > 10 ? 10 : (int)configuredMaxDepth;
 
-        _coloredOptions = new ConsoleDumpOptions
-        {
-            ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
-            MaxDepth = maxDepth,
-        };
-
-        _coloredMinimalOptions = new ConsoleDumpOptions
-        {
-            ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
-            MaxDepth = maxDepth,
-            Tables = { ShowRowSeparators = false, ShowTitles = false }
-        };
-
         var plainTextStyles = StyleOptions.Plain;
         plainTextStyles.TableBorderType = TableBorder.Rounded; // Keep rounded table borders
 
-        _plainTextOptions = new ConsoleDumpOptions
-        {
-            ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
-            MaxDepth = maxDepth,
-            Styles = plainTextStyles
-        };
+        _coloredOptions = CreateOptions(plainText: false, minimal: false);
+        _coloredMinimalOptions = CreateOptions(plainText: false, minimal: true);
+        _plainTextOptions = CreateOptions(plainText: true, minimal: false);
+        _plainTextMinimalOptions = CreateOptions(plainText: true, minimal: true);
 
-        _plainTextMinimalOptions = new ConsoleDumpOptions
+        ConsoleDumpOptions CreateOptions(bool plainText, bool minimal)
         {
-            ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
-            MaxDepth = maxDepth,
-            Styles = plainTextStyles,
-            Tables = { ShowRowSeparators = false, ShowTitles = false }
-        };
+            var options = new ConsoleDumpOptions
+            {
+                ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
+                MaxDepth = maxDepth,
+                Converters = { new DumpContainerConsoleConverter() }
+            };
+
+            if (plainText)
+            {
+                options.Styles = plainTextStyles;
+            }
+
+            if (minimal)
+            {
+                options.Tables.ShowRowSeparators = false;
+                options.Tables.ShowTitles = false;
+            }
+
+            return options;
+        }
     }
 
     public static void Serialize(object? value, string? title = null, bool plainText = false, bool minimal = false)
