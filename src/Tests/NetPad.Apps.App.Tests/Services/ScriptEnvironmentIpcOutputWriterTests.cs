@@ -109,6 +109,39 @@ public sealed class ScriptEnvironmentIpcOutputWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task LaterPartsOfADump_AreSentAfterTheOutputLimitIsReached()
+    {
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+
+        await _writer.WriteAsync(PartOfDump("dump", index: 0));
+        await ReachOutputLimitAsync();
+        await _writer.WriteAsync(PartOfDump("dump", index: 1));
+        await _writer.WriteAsync(PartOfDump("dump", index: 2, isLast: true));
+
+        var sent = await WaitForSentOutputsAsync(outputs => outputs.Any(o => o.Part is { IsLast: true }));
+
+        Assert.Equal(new[] { 0, 1, 2 }, sent.Where(o => o.Part != null).Select(o => o.Part!.Index));
+    }
+
+    [Fact]
+    public async Task PartsOfADumpThatStartsAfterTheOutputLimitIsReached_AreNotSent()
+    {
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+
+        await ReachOutputLimitAsync();
+        await _writer.WriteAsync(PartOfDump("dump", index: 0));
+        await _writer.WriteAsync(PartOfDump("dump", index: 1, isLast: true));
+
+        // Errors are always sent, and in the order they were written, so nothing written before this one
+        // is still on its way once it arrives.
+        await _writer.WriteAsync(new ScriptOutput(ScriptOutputKind.Error, "last"));
+
+        var sent = await WaitForSentOutputsAsync(outputs => outputs.Any(o => o.Kind == ScriptOutputKind.Error));
+
+        Assert.DoesNotContain(sent, o => o.Part != null);
+    }
+
+    [Fact]
     public async Task QueueDrain_InFlightWhenDisposed_CompletesWithoutThrowing()
     {
         var sendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -146,6 +179,50 @@ public sealed class ScriptEnvironmentIpcOutputWriterTests : IDisposable
             nameof(ScriptEnvironment.Status),
             oldStatus,
             newStatus));
+    }
+
+    private static ScriptOutput PartOfDump(string id, int index, bool isLast = false)
+    {
+        return new ScriptOutput(
+            ScriptOutputKind.Result,
+            1,
+            "<tr><td>row</td></tr>",
+            ScriptOutputFormat.Html,
+            Part: new ScriptOutputPart(id, index, isLast, "1&nbsp;items"));
+    }
+
+    /// <summary>
+    /// Writes enough user output for the writer to refuse any more of it during this run.
+    /// </summary>
+    private async Task ReachOutputLimitAsync()
+    {
+        // More than the writer's limit of 10,100 user output messages per run.
+        for (int i = 0; i < 10_200; i++)
+        {
+            await _writer.WriteAsync(new ScriptOutput(ScriptOutputKind.Result, 0, "<span>output</span>", ScriptOutputFormat.Html));
+        }
+    }
+
+    private async Task<IReadOnlyList<ScriptOutput>> WaitForSentOutputsAsync(Func<IReadOnlyList<ScriptOutput>, bool> until)
+    {
+        using var timeout = new CancellationTokenSource(_messageTimeout);
+
+        while (true)
+        {
+            var outputs = GetSentMessages()
+                .Select(m => m.Message)
+                .OfType<ScriptOutputEmittedEvent>()
+                .Select(e => e.Output)
+                .ToArray();
+
+            if (until(outputs))
+            {
+                return outputs;
+            }
+
+            Assert.False(timeout.IsCancellationRequested, "Timed out waiting for output to be sent to IPC clients.");
+            await Task.Delay(20);
+        }
     }
 
     private async Task<IReadOnlyList<IpcMessage>> WaitForSentMessagesAsync()

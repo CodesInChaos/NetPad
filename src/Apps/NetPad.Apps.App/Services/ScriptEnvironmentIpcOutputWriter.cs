@@ -43,6 +43,12 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
     private readonly Lock _sendMessageQueueTimerLock = new();
     private bool _disposed;
     private int _userOutputMessagesSentThisRun;
+
+    /// <summary>
+    /// The ids of the dumps that are emitted in parts, have not ended, and whose first part was sent
+    /// during this run.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _dumpsInPartsThisRun = new();
     private bool _sentOutputLimitReachedMessage;
     private readonly Lock _sendOutputLimitReachedMessageLock = new();
 
@@ -92,6 +98,7 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
                 _sendMessageQueue.Clear();
                 _userOutputMessagesSentThisRun = 0;
                 _sentOutputLimitReachedMessage = false;
+                _dumpsInPartsThisRun.Clear();
 
                 // Swap in a new CTS for this run then dispose old one
                 _ctsAccessor.Update(new CancellationTokenSource());
@@ -182,6 +189,23 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
                     break;
                 }
 
+                if (so.Part is { Index: > 0 } laterPart)
+                {
+                    // The later parts of a dump add rows to an output that was already counted. They are
+                    // sent even after the limit is reached, so that a dump is not cut short part-way, but
+                    // only if its first part was sent.
+                    bool firstPartWasSent = laterPart.IsLast
+                        ? _dumpsInPartsThisRun.TryRemove(laterPart.Id, out _)
+                        : _dumpsInPartsThisRun.ContainsKey(laterPart.Id);
+
+                    if (firstPartWasSent)
+                    {
+                        QueueMessage(so, true);
+                    }
+
+                    break;
+                }
+
                 if (HasReachedUserOutputMessageLimitForThisRun())
                 {
                     if (_sentOutputLimitReachedMessage) return;
@@ -204,6 +228,12 @@ public sealed record ScriptEnvironmentIpcOutputWriter : IOutputWriter<object>, I
                 }
 
                 Interlocked.Increment(ref _userOutputMessagesSentThisRun);
+
+                if (so.Part is { IsLast: false })
+                {
+                    _dumpsInPartsThisRun.TryAdd(so.Part.Id, true);
+                }
+
                 QueueMessage(so, true);
                 break;
 
