@@ -25,7 +25,9 @@ public class RunCSharpTool
         [Description("The C# code to execute")] string code,
         [Description("Optional NuGet packages to include. Version is optional; latest stable is used if omitted.")]
         PackageInput[]? packages = null,
-        [Description("Optional assembly file paths to reference (e.g. ['/path/to/MyLib.dll'])")]
+        [Description("Optional paths of assembly files to reference, or of folders (such as a project's build output " +
+                     "folder) to reference every assembly in. Either brings along the NuGet packages its project " +
+                     "depends on (e.g. ['/path/to/MyLib.dll', '/path/to/MyProject/bin/Debug/net10.0'])")]
         string[]? assemblyPaths = null,
         [Description("Optional .NET target framework version, e.g. DotNet8, DotNet10")] string? targetFramework = null,
         [Description("Optional data connection ID (GUID) for database access. Use list_data_connections to find available IDs.")] string? dataConnectionId = null,

@@ -1,7 +1,7 @@
 import {observable} from "@aurelia/runtime";
 import {watch} from "@aurelia/runtime-html";
 import * as path from "path";
-import {AssemblyFileReference, IAssemblyService, Reference} from "@application";
+import {AssemblyFileReference, AssemblyFolderReference, IAssemblyService, Reference} from "@application";
 import {ConfigStore} from "../config-store";
 import {INativeDialogService} from "@application/dialogs/inative-dialog-service";
 
@@ -62,6 +62,32 @@ export class ReferenceManagement {
 
         for (const reference of references) {
             this.configStore.addReference(reference);
+        }
+    }
+
+    public async browseFolder(): Promise<void> {
+        const paths = await this.nativeDialogService.showFileSelectorDialog({
+            title: "Select a Folder of Assemblies",
+            directory: true,
+        });
+
+        if (!paths || paths.length === 0) {
+            return;
+        }
+
+        for (const folderPath of paths) {
+            const alreadyAdded = this.references.some(r =>
+                r instanceof AssemblyFolderReference && r.folderPath === folderPath);
+
+            if (alreadyAdded) {
+                continue;
+            }
+
+            this.configStore.addReference(new AssemblyFolderReference({
+                // Remove any trailing separator so that the folder's own name is what is left
+                title: path.basename(folderPath.replace(/[\\/]+$/, "")) || folderPath,
+                folderPath: folderPath
+            }));
         }
     }
 

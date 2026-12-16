@@ -3,3 +3,8 @@
 2026-12-16T22:36:10.1164585+01:00 [INF] (PID: 875311|Microsoft.Hosting.Lifetime) Hosting environment: Development
 2026-12-16T22:36:10.1165240+01:00 [INF] (PID: 875311|Microsoft.Hosting.Lifetime) Content root path: /home/wc/coding/netpad/.claude/worktrees/integrate-main/src/Apps/NetPad.Apps.App
 2026-12-16T22:36:12.4731477+01:00 [INF] (PID: 875311|Microsoft.Hosting.Lifetime) Application is shutting down...
+2026-12-16T22:38:42.3579328+01:00 [INF] (PID: 882255|Microsoft.Hosting.Lifetime) Now listening on: http://localhost:57930
+2026-12-16T22:38:42.3871865+01:00 [INF] (PID: 882255|Microsoft.Hosting.Lifetime) Application started. Press Ctrl+C to shut down.
+2026-12-16T22:38:42.3875070+01:00 [INF] (PID: 882255|Microsoft.Hosting.Lifetime) Hosting environment: Development
+2026-12-16T22:38:42.3875873+01:00 [INF] (PID: 882255|Microsoft.Hosting.Lifetime) Content root path: /home/wc/coding/netpad/.claude/worktrees/integrate-main/src/Apps/NetPad.Apps.App
+2026-12-16T22:38:44.6669334+01:00 [INF] (PID: 882255|Microsoft.Hosting.Lifetime) Application is shutting down...

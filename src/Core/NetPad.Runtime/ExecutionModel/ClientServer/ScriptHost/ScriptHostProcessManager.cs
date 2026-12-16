@@ -79,6 +79,7 @@ public class ScriptHostProcessManager(
         DirectoryPath scriptDir,
         FilePath scriptAssemblyPath,
         string[] probingPaths,
+        string[] dependencyFilePaths,
         bool incrementalOutput)
     {
         EnsureScriptHostStarted();
@@ -93,6 +94,7 @@ public class ScriptHostProcessManager(
             scriptDir.Path,
             scriptAssemblyPath.Path,
             probingPaths,
+            dependencyFilePaths,
             incrementalOutput
         );
 

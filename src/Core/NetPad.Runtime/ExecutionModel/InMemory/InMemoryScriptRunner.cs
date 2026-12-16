@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NetPad.Assemblies;
 using NetPad.Compilation;
 using NetPad.DotNet;
+using NetPad.DotNet.References;
 using NetPad.Exceptions;
 using NetPad.IO;
 using NetPad.Packages;
@@ -154,6 +155,11 @@ public sealed class InMemoryScriptRunner : IScriptRunner
         var assets = await _script.Config.References
             //.Union(runOptions.AdditionalReferences)
             .GetAssetsAsync(_script.Config.TargetFrameworkVersion, _packageProvider);
+
+        // An assembly the script references brings along what its .deps.json file says it depends on
+        assets.AddRange(_script.Config.References
+            .OfType<AssemblyFileReference>()
+            .SelectMany(reference => AssemblyFileDependencies.Resolve(reference.AssemblyPath).Assets));
 
         var referenceAssemblyPaths = assets.Where(a => a.IsManagedAssembly).Select(a => a.Path).ToHashSet();
 

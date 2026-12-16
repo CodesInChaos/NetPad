@@ -56,6 +56,63 @@ public partial class DotNetCSharpProjectTests
     }
 
     [Fact]
+    public async Task AddReferencesAsync_AddsTheAssemblyFilesItCan_WhenOneCannotBeRead()
+    {
+        var proj = NewProject();
+        await proj.CreateAsync(DotNetFrameworkVersion.DotNet8, ProjectOutputType.Library);
+
+        var first = new AssemblyFileReference(typeof(object).Assembly.Location);
+        var missing = new AssemblyFileReference(Path.Combine(_projectDir, "not-there.dll"));
+        var last = new AssemblyFileReference(typeof(Enumerable).Assembly.Location);
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => proj.AddReferencesAsync([first, missing, last]));
+
+        var doc = XDocument.Load(proj.ProjectFilePath.Path);
+        Assert.NotNull(FindAssemblyReferenceElement(doc, first.AssemblyPath));
+        Assert.NotNull(FindAssemblyReferenceElement(doc, last.AssemblyPath));
+        Assert.Null(FindAssemblyReferenceElement(doc, missing.AssemblyPath));
+        Assert.Equal([first, last], proj.References.OrderBy(r => r.Title == first.Title ? 0 : 1));
+    }
+
+    private sealed class ReferenceOfAnUnknownKind() : Reference("Unknown")
+    {
+        public override void EnsureValid()
+        {
+        }
+    }
+
+    [Fact]
+    public async Task AddReferencesAsync_AddsTheRest_WhenOneReferenceCannotBeAdded()
+    {
+        var proj = NewProject();
+        await proj.CreateAsync(DotNetFrameworkVersion.DotNet8, ProjectOutputType.Library);
+
+        var cannotBeAdded = new ReferenceOfAnUnknownKind();
+        var (image, imagePath, _) = MakeAssemblyImageReference();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => proj.AddReferencesAsync([cannotBeAdded, image]));
+
+        Assert.NotNull(FindAssemblyReferenceElement(XDocument.Load(proj.ProjectFilePath.Path), imagePath));
+        Assert.Equal([image], proj.References);
+    }
+
+    [Fact]
+    public async Task AddReferencesAsync_ThrowsEveryFailure_WhenMoreThanOneReferenceCannotBeAdded()
+    {
+        var proj = NewProject();
+        await proj.CreateAsync(DotNetFrameworkVersion.DotNet8, ProjectOutputType.Library);
+
+        var missing = new AssemblyFileReference(Path.Combine(_projectDir, "not-there.dll"));
+
+        var exception = await Assert.ThrowsAsync<AggregateException>(
+            () => proj.AddReferencesAsync([new ReferenceOfAnUnknownKind(), missing]));
+
+        Assert.Equal(
+            [typeof(FileNotFoundException), typeof(InvalidOperationException)],
+            exception.InnerExceptions.Select(inner => inner.GetType()));
+    }
+
+    [Fact]
     public async Task RemoveReferenceAsync_AssemblyFile_RemovesReferenceNode_UntracksReference()
     {
         var proj = NewProject();

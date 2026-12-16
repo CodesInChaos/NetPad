@@ -26,11 +26,14 @@ public partial class ClientServerScriptRunner
     /// <param name="ScriptAssemblyFilePath">The full path to the compiled script assembly.</param>
     /// <param name="InPlaceDependencyDirectories">Directories where dependencies where not copied to one of the
     /// deployment directories and instead should be loaded from their original locations (in-place).</param>
+    /// <param name="InPlaceDependencyFiles">The files of those dependencies. A directory can hold more than one
+    /// file of the same name (for different platforms, in sub-directories), so these say exactly which to load.</param>
     /// <param name="UserProgramStartLineNumber">The line number that user code starts on.</param>
     private record SetupInfo(
         DirectoryPath ScriptDir,
         FilePath ScriptAssemblyFilePath,
         string[] InPlaceDependencyDirectories,
+        string[] InPlaceDependencyFiles,
         int UserProgramStartLineNumber);
 
     /// <summary>
@@ -68,7 +71,9 @@ public partial class ClientServerScriptRunner
 
         // 2. Try compilation cache, a local copy avoids TOCTOU if another thread invalidates it
         var cache = _compilationCache;
-        bool compilationCacheHit = cache != null && cache.FingerprintHash == fingerprintHash;
+        bool compilationCacheHit = cache != null
+                                   && cache.FingerprintHash == fingerprintHash
+                                   && ReferencedFilesStillExist(cache.Dependencies);
 
         ScriptDependencies dependencies;
         ParseAndCompileResult parseCompileResult;
@@ -104,8 +109,12 @@ public partial class ClientServerScriptRunner
 
             parseCompileResult = result;
 
-            // Cache only successful compilations
-            if (result.CompilationResult.Success)
+            // Cache only successful compilations. And not while a reference has files missing: restoring them
+            // changes nothing the fingerprint covers, so a cached entry would go on leaving them out.
+            var filesAreMissing = dependencies.References
+                .Any(r => r.AssemblyFileDependencies?.MissingFiles.Count > 0);
+
+            if (result.CompilationResult.Success && !filesAreMissing)
             {
                 _compilationCache = new CompilationCacheEntry(fingerprintHash, result, dependencies);
             }
@@ -120,11 +129,25 @@ public partial class ClientServerScriptRunner
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
                 .Select(d => DiagnosticsHelper.ReduceStacktraceLineNumbers(d, parsingResult.UserProgramStartLineNumber));
 
+            var notices = dependencies.Warnings.Concat(dependencies.CompilationHints).ToArray();
+
             await _combinedOutputWriter.WriteAsync(
-                new ScriptOutput(ScriptOutputKind.Error, "Compilation failed:\n" + errors.JoinToString("\n")),
+                new ScriptOutput(
+                    ScriptOutputKind.Error,
+                    "Compilation failed:\n" + errors.JoinToString("\n") +
+                    (notices.Length > 0 ? "\n\n" + notices.JoinToString("\n") : "")),
                 cancellationToken: cancellationToken);
 
             return null;
+        }
+
+        // The script compiled, so nothing it uses at compile time is missing. A missing file can still fail it
+        // when it runs, and the error then gives no clue as to why.
+        if (dependencies.Warnings.Count > 0)
+        {
+            await _combinedOutputWriter.WriteAsync(
+                new ScriptOutput(ScriptOutputKind.Error, dependencies.Warnings.JoinToString("\n")),
+                cancellationToken: cancellationToken);
         }
 
         // 4. Deploy compiled script, the script-host, and their dependencies
@@ -168,19 +191,50 @@ public partial class ClientServerScriptRunner
         _lastDeployedFingerprintHash = fingerprintHash;
         _lastScriptDeploy = new ScriptDeployState(scriptDir, scriptAssemblyFilePath);
 
-        string[] inPlaceDependencyDirectories = dependencies.References
+        string[] inPlaceDependencyFiles = dependencies.References
             .Where(x => x.LoadStrategy == DependencyLoadStrategy.LoadInPlace)
-            .SelectMany(x => x.Assets.Select(a => Path.GetDirectoryName(a.Path)))
+            .SelectMany(x => x.Assets.Select(a => a.Path))
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct()
+            .ToArray();
+
+        string[] inPlaceDependencyDirectories = inPlaceDependencyFiles
+            .Select(Path.GetDirectoryName)
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .ToHashSet()
             .ToArray()!;
+
+        // Resource assemblies are loaded by culture, from exactly these files. Their directories are not for
+        // probing: each holds resource assemblies of one culture only.
+        inPlaceDependencyFiles = inPlaceDependencyFiles
+            .Concat(dependencies.References
+                .Where(x => x.LoadStrategy == DependencyLoadStrategy.LoadInPlace)
+                .SelectMany(x => x.AssemblyFileDependencies?.SatelliteAssemblies ?? [])
+                .Select(x => x.Path))
+            .Distinct()
+            .ToArray();
 
         return new SetupInfo(
             scriptDir,
             scriptAssemblyFilePath,
             inPlaceDependencyDirectories,
+            inPlaceDependencyFiles,
             parsingResult.UserProgramStartLineNumber
         );
+    }
+
+    /// <summary>
+    /// Whether the files that the script's assembly and folder references came to are all still there. The
+    /// fingerprint covers a reference's own folder, but a file that was found elsewhere (in a NuGet package
+    /// folder) can go away without the fingerprint changing.
+    /// </summary>
+    private static bool ReferencedFilesStillExist(ScriptDependencies dependencies)
+    {
+        return dependencies.References
+            .Select(reference => reference.AssemblyFileDependencies)
+            .OfType<AssemblyFileDependencies>()
+            .SelectMany(fileDependencies => fileDependencies.Assets)
+            .All(asset => File.Exists(asset.Path));
     }
 
     private void ShowDependencyResolutionProgress(

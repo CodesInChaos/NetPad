@@ -3,7 +3,8 @@
         <p class="empty-state">
             No references yet.<br>
             <span shells="!browser">
-                <a class="text-link" click.trigger="browseAssemblies()">Browse</a> for an assembly, or
+                <a class="text-link" click.trigger="browseAssemblies()">Browse</a> for an assembly,
+                <a class="text-link" click.trigger="browseFolder()">add a folder</a> of assemblies, or
                 <a class="text-link" click.trigger="configStore.selectedPage = configStore.pages[1]">add a NuGet package</a>.
             </span>
             <span shells="browser">
@@ -29,7 +30,7 @@
                     </span>
                     <span class="ref-source">
                         <span class="chip ref-nuget-chip" if.bind="reference.version">NuGet</span>
-                        <span class="ref-path" else>${reference.assemblyPath || reference.title}</span>
+                        <span class="ref-path" else>${reference.assemblyPath || reference.folderPath || reference.title}</span>
                     </span>
                     <np-icon name="close"
                              class="ref-remove"
@@ -61,4 +62,7 @@
      if.bind="configStore.selectedPage.route === 'references'"
      shells="!browser">
     <button class="btn btn-link" click.trigger="browseAssemblies()">Browse assemblies…</button>
+    <button class="btn btn-link"
+            title="Reference every assembly in a folder, such as the output folder of a project"
+            click.trigger="browseFolder()">Add folder…</button>
 </div>

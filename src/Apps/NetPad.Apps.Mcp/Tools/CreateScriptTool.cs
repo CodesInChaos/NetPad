@@ -38,7 +38,9 @@ public class CreateScriptTool
         string[]? namespaces = null,
         [Description("Optional NuGet packages to include. Version is optional; latest stable is used if omitted.")]
         PackageInput[]? packages = null,
-        [Description("Optional assembly file paths to reference (e.g. ['/path/to/MyLib.dll'])")]
+        [Description("Optional paths of assembly files to reference, or of folders (such as a project's build output " +
+                     "folder) to reference every assembly in. Either brings along the NuGet packages its project " +
+                     "depends on (e.g. ['/path/to/MyLib.dll', '/path/to/MyProject/bin/Debug/net10.0'])")]
         string[]? assemblyPaths = null,
         [Description("Whether to run the script immediately after creation and return output")]
         bool runImmediately = false,

@@ -15,6 +15,7 @@ using NetPad.Data.Events;
 using NetPad.Data.Security;
 using NetPad.DotNet;
 using NetPad.DotNet.CodeAnalysis;
+using NetPad.DotNet.References;
 using NetPad.Events;
 using NetPad.Exceptions;
 using NetPad.ExecutionModel;
@@ -80,6 +81,7 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
+                It.IsAny<string[]>(),
                 It.IsAny<string[]>(),
                 It.IsAny<bool>()))
             .Callback(() => _runScriptCalled.TrySetResult());
@@ -213,6 +215,7 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
                 It.IsAny<string[]>(),
+                It.IsAny<string[]>(),
                 It.IsAny<bool>()),
             Times.Never);
     }
@@ -226,6 +229,126 @@ public class ClientServerScriptRunnerTests : IDisposable
         await runner.RunScriptAsync(new RunOptions());
 
         Assert.Contains(_outputCapture.Writes, o => o is ScriptOutput { Kind: ScriptOutputKind.Error });
+    }
+
+    private void SetupDependencies(ScriptDependencies dependencies)
+    {
+        _depResolver
+            .Setup(r => r.GetDependenciesAsync(
+                It.IsAny<Script>(),
+                It.IsAny<Action<ScriptDependencyResolutionProgress>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(dependencies);
+    }
+
+    [Fact]
+    public async Task CompilationFailure_WritesWhatDependencyResolutionFoundThatCouldExplainIt()
+    {
+        SetupCompilationFailure();
+        var dependencies = new ScriptDependencies([], []);
+        dependencies.Warnings.Add("A file is missing.");
+        dependencies.CompilationHints.Add("Built for a newer .NET.");
+        SetupDependencies(dependencies);
+        using var runner = CreateRunner();
+
+        await runner.RunScriptAsync(new RunOptions());
+
+        var error = Assert.Single(_outputCapture.Writes.OfType<ScriptOutput>(), o => o.Kind == ScriptOutputKind.Error);
+        Assert.StartsWith("Compilation failed:", error.Body);
+        Assert.EndsWith("A file is missing.\nBuilt for a newer .NET.", error.Body);
+    }
+
+    [Fact]
+    public async Task SuccessfulCompilation_WritesDependencyWarnings_ButNotCompilationHints()
+    {
+        SetupCompilationSuccess();
+        var dependencies = new ScriptDependencies([], []);
+        dependencies.Warnings.Add("A file is missing.");
+        dependencies.CompilationHints.Add("Built for a newer .NET.");
+        SetupDependencies(dependencies);
+        using var runner = CreateRunner();
+
+        await RunAndStop(runner);
+
+        var error = Assert.Single(_outputCapture.Writes.OfType<ScriptOutput>(), o => o.Kind == ScriptOutputKind.Error);
+        Assert.Equal("A file is missing.", error.Body);
+    }
+
+    [Fact]
+    public async Task MissingDependencyFiles_KeepDependenciesFromBeingReusedOnTheNextRun()
+    {
+        SetupCompilationSuccess();
+        var output = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            // Restoring the missing file changes nothing the script's fingerprint covers
+            var reference = new ReferenceDependency(
+                new AssemblyFileReference(ProjectOutputTestHelper.WriteAppOutput(output, withPackageFile: false)),
+                Dependant.Script,
+                DependencyLoadStrategy.LoadInPlace)
+            {
+                IncludeAssemblyFileDependencies = true
+            };
+            await reference.LoadAssetsAsync(_script.Config.TargetFrameworkVersion, new NullPackageProvider());
+            SetupDependencies(new ScriptDependencies([reference], []));
+            using var runner = CreateRunner();
+
+            await RunAndStop(runner);
+            await RunAndStop(runner);
+
+            _depResolver.Verify(
+                r => r.GetDependenciesAsync(
+                    It.IsAny<Script>(),
+                    It.IsAny<Action<ScriptDependencyResolutionProgress>?>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Exactly(2));
+        }
+        finally
+        {
+            Directory.Delete(output, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DependencyFileThatWentAway_KeepsDependenciesFromBeingReusedOnTheNextRun()
+    {
+        SetupCompilationSuccess();
+        var output = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            var reference = new ReferenceDependency(
+                new AssemblyFileReference(ProjectOutputTestHelper.WriteAppOutput(output)),
+                Dependant.Script,
+                DependencyLoadStrategy.LoadInPlace)
+            {
+                IncludeAssemblyFileDependencies = true
+            };
+            await reference.LoadAssetsAsync(_script.Config.TargetFrameworkVersion, new NullPackageProvider());
+            SetupDependencies(new ScriptDependencies([reference], []));
+            using var runner = CreateRunner();
+
+            // All there: the second run reuses what the first one worked out
+            await RunAndStop(runner);
+            await RunAndStop(runner);
+
+            // The fingerprint does not cover a file that was found elsewhere, such as in a package folder. Here
+            // nothing the fingerprint goes by changes either: the script's references are the mock's, not these.
+            File.Delete(Path.Combine(output, "Dep.dll"));
+            await RunAndStop(runner);
+
+            _depResolver.Verify(
+                r => r.GetDependenciesAsync(
+                    It.IsAny<Script>(),
+                    It.IsAny<Action<ScriptDependencyResolutionProgress>?>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Exactly(2));
+        }
+        finally
+        {
+            Directory.Delete(output, recursive: true);
+        }
     }
 
     #endregion
@@ -265,6 +388,7 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
+                It.IsAny<string[]>(),
                 It.IsAny<string[]>(),
                 It.IsAny<bool>()),
             Times.Never);
@@ -322,6 +446,7 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
                 It.IsAny<string[]>(),
+                It.IsAny<string[]>(),
                 It.IsAny<bool>()),
             Times.Once);
 
@@ -352,6 +477,7 @@ public class ClientServerScriptRunnerTests : IDisposable
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<DirectoryPath>(),
                 It.IsAny<FilePath>(),
+                It.IsAny<string[]>(),
                 It.IsAny<string[]>(),
                 expected),
             Times.Once);

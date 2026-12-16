@@ -33,6 +33,12 @@ public static class ReferenceUtil
             {
                 assets.Add(new ReferenceAsset(assemblyFileReference.AssemblyPath));
             }
+            else if (reference is AssemblyFolderReference assemblyFolderReference)
+            {
+                // A folder is only ever a reference the user added, so what it comes to always includes what the
+                // .deps.json files in it say its assemblies depend on.
+                assets.AddRange(AssemblyFileDependencies.ResolveFolder(assemblyFolderReference.FolderPath).Assets);
+            }
             else if (reference is PackageReference packageReference)
             {
                 var cacheKey = $"{packageReference.PackageId}:{packageReference.Version}:{dotNetFrameworkVersion}";

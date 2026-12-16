@@ -12,6 +12,7 @@ namespace NetPad.DotNet;
 
 [JsonConverter(typeof(JsonInheritanceConverter<Reference>))]
 [KnownType(typeof(AssemblyFileReference))]
+[KnownType(typeof(AssemblyFolderReference))]
 [KnownType(typeof(AssemblyImageReference))]
 [KnownType(typeof(PackageReference))]
 public abstract class Reference
@@ -58,6 +59,10 @@ public abstract class Reference
         {
             return thisAsmRef.AssemblyPath == otherAsmRef.AssemblyPath;
         }
+        else if (this is AssemblyFolderReference thisFolderRef && obj is AssemblyFolderReference otherFolderRef)
+        {
+            return thisFolderRef.FolderPath == otherFolderRef.FolderPath;
+        }
         else if (this is AssemblyImageReference thisAsmImgRef && obj is AssemblyImageReference otherAsmImgRef)
         {
             return thisAsmImgRef.AssemblyImage.AssemblyName.FullName == otherAsmImgRef.AssemblyImage.AssemblyName.FullName;
@@ -76,6 +81,10 @@ public abstract class Reference
         else if (this is AssemblyFileReference assemblyFileReference)
         {
             return assemblyFileReference.AssemblyPath.GetHashCode();
+        }
+        else if (this is AssemblyFolderReference assemblyFolderReference)
+        {
+            return assemblyFolderReference.FolderPath.GetHashCode();
         }
         else if (this is AssemblyImageReference assemblyImageReference)
         {
@@ -115,6 +124,10 @@ public abstract class Reference
         else if (this is AssemblyFileReference assemblyFileReference)
         {
             return $"{Title}: {assemblyFileReference.AssemblyPath}";
+        }
+        else if (this is AssemblyFolderReference assemblyFolderReference)
+        {
+            return $"{Title}: {assemblyFolderReference.FolderPath}";
         }
         else if (this is AssemblyImageReference assemblyImageReference)
         {

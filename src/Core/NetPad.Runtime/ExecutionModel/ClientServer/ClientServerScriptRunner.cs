@@ -230,6 +230,7 @@ public partial class ClientServerScriptRunner : IScriptRunner
                     setup.ScriptDir,
                     setup.ScriptAssemblyFilePath,
                     setup.InPlaceDependencyDirectories,
+                    setup.InPlaceDependencyFiles,
                     !runOptions.TryGet<ClientServerScriptRunnerOptions>(out var options) || options.IncrementalOutput);
 
                 var result = await run.Task;
