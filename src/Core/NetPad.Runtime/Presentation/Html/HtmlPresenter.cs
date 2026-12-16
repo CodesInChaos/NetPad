@@ -24,7 +24,9 @@ public static class HtmlPresenter
                 new AudioHtmlConverter(),
                 new VideoHtmlConverter(),
                 new MediaFileHtmlConverter(),
-                new MediaFileCollectionConverter()
+                new MediaFileCollectionConverter(),
+                new DumpContainerHtmlConverter(),
+                new DumpContainerCollectionHtmlConverter()
             },
         };
 
@@ -56,6 +58,20 @@ public static class HtmlPresenter
         DumpOptions? options = null,
         bool isError = false)
     {
+        return SerializeToElement(output, options, isError, () => HtmlSerializer.Serialize(output, _htmlSerializerOptions));
+    }
+
+    /// <summary>
+    /// Serializes output to an HTML <see cref="Element"/>, using <paramref name="serialize"/> to convert
+    /// the output itself. This is how a converter serializes output it contains as part of a larger
+    /// serialization, so the depth and the objects already serialized are carried over.
+    /// </summary>
+    internal static Element SerializeToElement(
+        object? output,
+        DumpOptions? options,
+        bool isError,
+        Func<Node> serialize)
+    {
         options ??= new DumpOptions();
 
         bool isTitled = options.Title != null;
@@ -76,7 +92,7 @@ public static class HtmlPresenter
                 }
                 else
                 {
-                    node = HtmlSerializer.Serialize(output, _htmlSerializerOptions);
+                    node = serialize();
                 }
             }
             catch (Exception ex)
@@ -164,6 +180,15 @@ public static class HtmlPresenter
     )
     {
         return SerializeToElement(output, options, isError).ToHtml();
+    }
+
+    /// <summary>
+    /// Serializes the content of a <see cref="DumpContainerUpdate"/> to the HTML that goes inside the
+    /// container's element.
+    /// </summary>
+    public static string SerializeContainerContent(IReadOnlyList<object> items)
+    {
+        return string.Concat(items.Select(item => Serialize(item)));
     }
 
     internal static bool ContainsOnlyEscapedText(Node node)

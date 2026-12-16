@@ -109,6 +109,129 @@ public sealed class ScriptEnvironmentIpcOutputWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task ContainerUpdates_ReplacedByALaterOneInTheSameBatch_AreNotSent()
+    {
+        await StartRunWithoutSendingOnTimerAsync();
+
+        await _writer.WriteAsync(ContainerUpdate("a", 1, DumpContainerUpdateMode.Replace));
+        await _writer.WriteAsync(ContainerUpdate("a", 2, DumpContainerUpdateMode.Append));
+        await _writer.WriteAsync(ContainerUpdate("b", 1, DumpContainerUpdateMode.Replace));
+        await _writer.WriteAsync(ContainerUpdate("a", 3, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("a", 4, DumpContainerUpdateMode.Replace));
+        await _writer.WriteAsync(ContainerUpdate("a", 5, DumpContainerUpdateMode.Append));
+        await _writer.ProcessSendMessageQueueAsync();
+
+        var sent = GetSentContainerUpdates().Select(u => (u.ContainerId, u.Version));
+
+        Assert.Equal([("b", 1), ("a", 4), ("a", 5)], sent);
+    }
+
+    [Fact]
+    public async Task ContainerUpdates_ThatOnlyRestyle_AreNotSentWhenALaterUpdateIsInTheSameBatch()
+    {
+        await StartRunWithoutSendingOnTimerAsync();
+
+        await _writer.WriteAsync(ContainerUpdate("a", 1, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("b", 1, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("a", 2, DumpContainerUpdateMode.Style));
+        await _writer.WriteAsync(ContainerUpdate("b", 2, DumpContainerUpdateMode.Append));
+        await _writer.ProcessSendMessageQueueAsync();
+
+        var sent = GetSentContainerUpdates().Select(u => (u.ContainerId, u.Version));
+
+        Assert.Equal([("a", 2), ("b", 2)], sent);
+    }
+
+    [Fact]
+    public async Task ContainerUpdates_ThatKeepReplacingContent_DoNotKeepABatchFromBeingSent()
+    {
+        await StartRunWithoutSendingOnTimerAsync();
+
+        const int max = ScriptEnvironmentIpcOutputWriter.MaxMessagesDequeuedPerBatch;
+
+        for (var version = 1; version <= max + 5; version++)
+        {
+            await _writer.WriteAsync(ContainerUpdate("a", version, DumpContainerUpdateMode.Replace));
+        }
+
+        await _writer.ProcessSendMessageQueueAsync();
+        Assert.Equal(max, Assert.Single(GetSentContainerUpdates()).Version);
+
+        await _writer.ProcessSendMessageQueueAsync();
+        Assert.Equal([max, max + 5], GetSentContainerUpdates().Select(u => u.Version));
+    }
+
+    [Fact]
+    public async Task SystemNotice_IsNotHeldBackByTheCanceledMessagesQueuedBeforeIt()
+    {
+        await StartRunWithoutSendingOnTimerAsync();
+
+        for (var version = 1; version <= ScriptEnvironmentIpcOutputWriter.MaxMessagesDequeuedPerBatch + 5; version++)
+        {
+            await _writer.WriteAsync(ContainerUpdate("a", version, DumpContainerUpdateMode.Replace));
+        }
+
+        // Stopping cancels everything that is queued
+        await SetStatusAsync(ScriptStatus.Running, ScriptStatus.Stopping);
+        await _writer.WriteAsync(new ScriptOutput(ScriptOutputKind.Result, "Script stopped at: 12:00:00 AM"));
+
+        await _writer.ProcessSendMessageQueueAsync();
+
+        var sent = Assert.IsType<ScriptOutputEmittedEvent>(Assert.Single(GetSentMessages()).Message);
+        Assert.Contains("stopped", sent.Output.Body);
+    }
+
+    [Fact]
+    public async Task ContainerUpdates_ThatReplaceContent_AreStillSentAfterTheOutputLimitIsReached()
+    {
+        await StartRunWithoutSendingOnTimerAsync();
+
+        // More than the number of messages a run is allowed to output
+        for (var i = 0; i < ScriptEnvironmentIpcOutputWriter.MaxUserOutputMessagesPerRun + 100; i++)
+        {
+            await _writer.WriteAsync(new ScriptOutput(ScriptOutputKind.Result, 0, "<span>output</span>", ScriptOutputFormat.Html));
+        }
+
+        await _writer.WriteAsync(ContainerUpdate("a", 1, DumpContainerUpdateMode.Append));
+        await _writer.WriteAsync(ContainerUpdate("a", 2, DumpContainerUpdateMode.Replace));
+
+        // Messages are sent in batches
+        for (var i = 0; i < 20; i++)
+        {
+            await _writer.ProcessSendMessageQueueAsync();
+        }
+
+        Assert.Equal(2, Assert.Single(GetSentContainerUpdates()).Version);
+    }
+
+    [Fact]
+    public async Task ContainerUpdates_ThatAddContent_StillBringTheStyleOfTheContainerAfterTheOutputLimitIsReached()
+    {
+        await StartRunWithoutSendingOnTimerAsync();
+
+        for (var i = 0; i < ScriptEnvironmentIpcOutputWriter.MaxUserOutputMessagesPerRun; i++)
+        {
+            await _writer.WriteAsync(new ScriptOutput(ScriptOutputKind.Result, 0, "<span>output</span>", ScriptOutputFormat.Html));
+        }
+
+        var append = ContainerUpdate("a", 1, DumpContainerUpdateMode.Append);
+        await _writer.WriteAsync(append with { ContainerUpdate = append.ContainerUpdate! with { Style = "color: red" } });
+
+        // Messages are sent in batches
+        for (var i = 0; i < 20; i++)
+        {
+            await _writer.ProcessSendMessageQueueAsync();
+        }
+
+        var sent = Assert.Single(
+            GetSentMessages().Select(m => ((ScriptOutputEmittedEvent)m.Message).Output),
+            o => o.ContainerUpdate != null);
+
+        Assert.Null(sent.Body);
+        Assert.Equal(new ScriptOutputContainerUpdate("a", 1, DumpContainerUpdateMode.Style, "color: red"), sent.ContainerUpdate);
+    }
+
+    [Fact]
     public async Task QueueDrain_InFlightWhenDisposed_CompletesWithoutThrowing()
     {
         var sendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -139,6 +262,25 @@ public sealed class ScriptEnvironmentIpcOutputWriterTests : IDisposable
         await drain.WaitAsync(_messageTimeout);
     }
 
+    private static ScriptOutput ContainerUpdate(string containerId, long version, DumpContainerUpdateMode mode)
+    {
+        return new ScriptOutput(ScriptOutputKind.Result, 0, "<div class=\"group text\">content</div>", ScriptOutputFormat.Html)
+        {
+            ContainerUpdate = new ScriptOutputContainerUpdate(containerId, version, mode)
+        };
+    }
+
+    /// <summary>
+    /// Starts a run in which messages are only sent when the test calls
+    /// <see cref="ScriptEnvironmentIpcOutputWriter.ProcessSendMessageQueueAsync"/>, so that the test
+    /// decides which messages end up in a batch.
+    /// </summary>
+    private async Task StartRunWithoutSendingOnTimerAsync()
+    {
+        _writer.SendsQueuedMessagesOnTimer = false;
+        await SetStatusAsync(ScriptStatus.Ready, ScriptStatus.Running);
+    }
+
     private async Task SetStatusAsync(ScriptStatus oldStatus, ScriptStatus newStatus)
     {
         await _eventBus.PublishAsync(new EnvironmentPropertyChangedEvent(
@@ -155,6 +297,14 @@ public sealed class ScriptEnvironmentIpcOutputWriterTests : IDisposable
         Assert.True(completed == _messageSent.Task, "Timed out waiting for output to be sent to IPC clients.");
 
         return GetSentMessages();
+    }
+
+    private IReadOnlyList<ScriptOutputContainerUpdate> GetSentContainerUpdates()
+    {
+        return GetSentMessages()
+            .Select(m => Assert.IsType<ScriptOutputEmittedEvent>(m.Message).Output.ContainerUpdate)
+            .OfType<ScriptOutputContainerUpdate>()
+            .ToArray();
     }
 
     private IReadOnlyList<IpcMessage> GetSentMessages()
