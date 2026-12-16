@@ -201,6 +201,8 @@ public record ScriptFingerprint(
                 AssemblyFileReference assemblyFileReference =>
                     $"{assemblyFileReference.AssemblyPath}{GetFileLastWriteTicks(assemblyFileReference.AssemblyPath)}"
                     + GetDependenciesStamp(assemblyFileReference.AssemblyPath),
+                AssemblyFolderReference assemblyFolderReference =>
+                    $"{assemblyFolderReference.FolderPath}{GetFolderStamp(assemblyFolderReference.FolderPath)}",
                 AssemblyImageReference assemblyImageReference =>
                     $"{assemblyImageReference.AssemblyImage.Image.LongLength}{assemblyImageReference.AssemblyImage.AssemblyName.FullName}",
                 _ => throw new NotSupportedException($"{r.GetType().Name} is not supported.")
@@ -241,6 +243,25 @@ public record ScriptFingerprint(
         }
         catch
         {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Stamps a folder of assemblies, so that a build that adds, removes or replaces any of them counts as a
+    /// change: the assemblies in it and the <c>.deps.json</c> files that list what they depend on.
+    /// </summary>
+    private static string GetFolderStamp(string folderPath)
+    {
+        try
+        {
+            var directory = new DirectoryInfo(folderPath);
+
+            return StampFiles(directory.EnumerateFiles("*.deps.json")) + StampFiles(directory.EnumerateFiles("*.dll"));
+        }
+        catch
+        {
+            // The folder is not there (yet), or can't be listed
             return string.Empty;
         }
     }

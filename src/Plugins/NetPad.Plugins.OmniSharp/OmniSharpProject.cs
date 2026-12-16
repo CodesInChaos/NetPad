@@ -67,10 +67,10 @@ public class OmniSharpProject : DotNetCSharpProject
 
     /// <summary>
     /// Makes the project reference what the script references now. An assembly file brings along the assemblies
-    /// its <c>.deps.json</c> file says it depends on (see <see cref="AssemblyFileDependencies"/>), so code that
-    /// uses them gets completions and is not flagged as an error. What those come to can change without the
-    /// script's references changing, when the project they come from is rebuilt, so this is worth calling again
-    /// then.
+    /// its <c>.deps.json</c> file says it depends on, and a folder stands for the assemblies in it and what they
+    /// depend on (see <see cref="AssemblyFileDependencies"/>), so code that uses them gets completions and is not
+    /// flagged as an error. What those come to can change without the script's references changing, when the
+    /// project they come from is rebuilt, so this is worth calling again then.
     /// </summary>
     /// <param name="assemblyFilesOnly">
     /// Whether to only bring assembly files up to date and leave every other kind of reference as it is. This is
@@ -88,10 +88,12 @@ public class OmniSharpProject : DotNetCSharpProject
 
             foreach (var reference in Script.Config.References)
             {
-                // A project cannot reference an assembly file that is not there or is not an assembly. Its
-                // project may not be built yet, and once it is, the next sync picks the file up.
+                // A folder is not something a project can reference; its assemblies are. Nor is an assembly file
+                // that is not there or is not an assembly. Its project may not be built yet, and once it is, the
+                // next sync picks the file up.
                 var canBeReferenced = reference switch
                 {
+                    AssemblyFolderReference => false,
                     AssemblyFileReference file => AssemblyInfoReader.IsManaged(file.AssemblyPath),
                     _ => true
                 };

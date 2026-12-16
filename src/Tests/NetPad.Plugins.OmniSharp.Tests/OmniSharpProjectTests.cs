@@ -225,6 +225,68 @@ public sealed class OmniSharpProjectTests : IDisposable
         Assert.Equal(new[] { dep, lib, notBuiltYet }.Order(StringComparer.Ordinal), ReferencedAssemblyPaths(project));
     }
 
+    [Fact]
+    public async Task Sync_OfAssemblyFilesOnly_DoesNotTryAgainToAddAPackage()
+    {
+        var (lib, dep) = CreateLibraryOutput("one");
+        var folder = Path.GetDirectoryName(lib)!;
+        var project = await CreateProjectAsync(_packageThatCannotBeAdded, new AssemblyFolderReference(folder));
+
+        var added = Path.Combine(folder, "Added.dll");
+        File.Copy(typeof(OmniSharpProjectTests).Assembly.Location, added);
+
+        // Would throw if it tried the package again
+        Assert.True(await project.SyncScriptReferencesAsync(assemblyFilesOnly: true));
+        Assert.Equal([added, dep, lib], ReferencedAssemblyPaths(project));
+        Assert.False(await project.SyncScriptReferencesAsync(assemblyFilesOnly: true));
+    }
+
+    [Fact]
+    public async Task Create_ReferencesTheAssembliesOfAFolderReference()
+    {
+        var (lib, dep) = CreateLibraryOutput("one");
+
+        var project = await CreateProjectAsync(new AssemblyFolderReference(Path.GetDirectoryName(lib)!));
+
+        Assert.Equal([dep, lib], ReferencedAssemblyPaths(project));
+        Assert.DoesNotContain(project.References, reference => reference is AssemblyFolderReference);
+    }
+
+    [Fact]
+    public async Task Sync_FollowsAFolderReferenceAsItsAssembliesChange()
+    {
+        var (lib, dep) = CreateLibraryOutput("one");
+        var folder = Path.GetDirectoryName(lib)!;
+        var project = await CreateProjectAsync(new AssemblyFolderReference(folder));
+
+        // A build adds an assembly
+        var added = Path.Combine(folder, "Added.dll");
+        File.Copy(typeof(OmniSharpProjectTests).Assembly.Location, added);
+
+        Assert.True(await project.SyncScriptReferencesAsync());
+        Assert.Equal([added, dep, lib], ReferencedAssemblyPaths(project));
+
+        // Nothing changed since
+        Assert.False(await project.SyncScriptReferencesAsync());
+
+        // A build removes it again
+        File.Delete(added);
+
+        Assert.True(await project.SyncScriptReferencesAsync());
+        Assert.Equal([dep, lib], ReferencedAssemblyPaths(project));
+    }
+
+    [Fact]
+    public async Task Sync_RemovesTheAssembliesOfARemovedFolderReference()
+    {
+        var (lib, _) = CreateLibraryOutput("one");
+        var project = await CreateProjectAsync(new AssemblyFolderReference(Path.GetDirectoryName(lib)!));
+
+        await SetScriptReferencesAsync(project);
+
+        Assert.Empty(ReferencedAssemblyPaths(project));
+    }
+
 
     private static readonly NetPad.Data.DataConnection _dataConnection =
         new Mock<NetPad.Data.DataConnection>(Guid.NewGuid(), "Test", NetPad.Data.DataConnectionType.SQLite).Object;

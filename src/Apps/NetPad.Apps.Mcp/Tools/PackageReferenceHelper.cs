@@ -75,12 +75,68 @@ internal static class PackageReferenceHelper
         Version = pkg.Version
     };
 
-    public static ReferenceDto CreateAssemblyRef(string assemblyPath) => new()
+    /// <summary>
+    /// Creates a reference to an assembly file, or to every assembly in a folder if the path is a folder.
+    /// </summary>
+    public static ReferenceDto CreateAssemblyRef(string assemblyPath)
     {
-        Discriminator = ReferenceDto.AssemblyFileReferenceDiscriminator,
-        Title = Path.GetFileName(assemblyPath),
-        AssemblyPath = assemblyPath
-    };
+        if (IsFolderPath(assemblyPath))
+        {
+            var folderPath = NormalizeAssemblyPath(assemblyPath);
+
+            return new ReferenceDto
+            {
+                Discriminator = ReferenceDto.AssemblyFolderReferenceDiscriminator,
+                Title = Path.GetFileName(folderPath),
+                FolderPath = folderPath
+            };
+        }
+
+        return new ReferenceDto
+        {
+            Discriminator = ReferenceDto.AssemblyFileReferenceDiscriminator,
+            Title = Path.GetFileName(assemblyPath),
+            AssemblyPath = assemblyPath
+        };
+    }
+
+    /// <summary>
+    /// Whether a path names a folder of assemblies and not an assembly file. The folder may not exist yet: the
+    /// output folder of a project that has not been built is a folder all the same.
+    /// </summary>
+    public static bool IsFolderPath(string path)
+    {
+        if (Path.EndsInDirectorySeparator(path) || Directory.Exists(path))
+        {
+            return true;
+        }
+
+        if (File.Exists(path))
+        {
+            return false;
+        }
+
+        var extension = Path.GetExtension(path);
+
+        return !extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+               && !extension.Equals(".exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Whether there is a file or a folder at a path.
+    /// </summary>
+    public static bool PathExists(string path)
+    {
+        return File.Exists(path) || Directory.Exists(path);
+    }
+
+    /// <summary>
+    /// Removes what makes two spellings of the same assembly or folder path differ: a trailing separator.
+    /// </summary>
+    public static string NormalizeAssemblyPath(string path)
+    {
+        return Path.TrimEndingDirectorySeparator(path);
+    }
 
     public static List<ReferenceDto> BuildReferenceDtos(PackageInput[]? packages, string[]? assemblyPaths)
     {

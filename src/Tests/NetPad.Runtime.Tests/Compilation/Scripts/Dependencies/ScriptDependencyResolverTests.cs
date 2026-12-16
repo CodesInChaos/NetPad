@@ -382,6 +382,37 @@ public sealed class ScriptDependencyResolverTests : IDisposable
     }
 
     [Fact]
+    public async Task ScriptFolderReference_IsEveryAssemblyInTheFolder()
+    {
+        ProjectOutputTestHelper.WriteAppOutput(_output);
+        File.WriteAllText(Path.Combine(_output, "Extra.dll"), "");
+        var folderRef = new AssemblyFolderReference(_output);
+        var script = CreateScript(references: folderRef);
+
+        var deps = await CreateResolver().GetDependenciesAsync(script, null, CancellationToken.None);
+
+        var scriptRef = Assert.Single(deps.References, r => r.Reference == folderRef);
+        Assert.Equal(DependencyLoadStrategy.LoadInPlace, scriptRef.LoadStrategy);
+        Assert.Equal(
+            [Path.Combine(_output, "App.dll"), Path.Combine(_output, "Dep.dll"), Path.Combine(_output, "Extra.dll")],
+            scriptRef.Assets.Select(a => a.Path).Order());
+        Assert.Empty(deps.Warnings);
+    }
+
+    [Fact]
+    public async Task ScriptFolderReference_WarnsAboutFilesItsDepsFilesListThatAreMissing()
+    {
+        ProjectOutputTestHelper.WriteAppOutput(_output, withPackageFile: false);
+        var script = CreateScript(references: new AssemblyFolderReference(_output));
+
+        var deps = await CreateResolver().GetDependenciesAsync(script, null, CancellationToken.None);
+
+        var warning = Assert.Single(deps.Warnings);
+        Assert.Contains($"'{Path.GetFileName(_output)}'", warning);
+        Assert.Contains("Dep.dll (NetPad.Tests.NoSuchPackage 1.2.3)", warning);
+    }
+
+    [Fact]
     public async Task BuiltInAssemblies_DoNotBringWhatTheDepsFileBesideThemLists()
     {
         // The directory NetPad's own assemblies sit in has a deps file that lists them and all their packages.

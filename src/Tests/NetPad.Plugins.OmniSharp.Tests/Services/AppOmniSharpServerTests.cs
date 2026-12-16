@@ -16,6 +16,8 @@ using NetPad.ExecutionModel;
 using NetPad.Plugins.OmniSharp.Events;
 using NetPad.Plugins.OmniSharp.Services;
 using NetPad.Scripts;
+using NetPad.Scripts.Events;
+using NetPad.DotNet.References;
 using OmniSharp;
 using OmniSharp.Models.Events;
 using OmniSharp.Stdio;
@@ -250,6 +252,45 @@ public sealed class AppOmniSharpServerTests : IDisposable
         await server.RestartAsync();
 
         Assert.DoesNotContain("--locale", _processes[0].Args);
+    }
+
+    [Fact]
+    public async Task Run_BringsTheProjectUpToDateWithWhatAFolderReferenceHolds()
+    {
+        var folder = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            var first = Path.Combine(folder, "First.dll");
+            File.Copy(typeof(AppOmniSharpServer).Assembly.Location, first);
+            _environment.Script.Config.SetReferences([new AssemblyFolderReference(folder)]);
+
+            // Starting the server for real also restores the project with the dotnet CLI. Do the parts of
+            // starting that matter here: create the project, listen for events, start the process.
+            await _server.Project.CreateAsync(
+                _environment.Script.Config.TargetFrameworkVersion,
+                ProjectOutputType.Executable);
+            _server.InitializeEventHandlers();
+            await StartProcessAsync();
+
+            Assert.Contains(first, await File.ReadAllTextAsync(_server.Project.ProjectFilePath.Path));
+
+            // The project the folder belongs to is rebuilt and puts out one more assembly. Then the script is run.
+            var second = Path.Combine(folder, "Second.dll");
+            File.Copy(typeof(Script).Assembly.Location, second);
+            await _serviceProvider.GetRequiredService<IEventBus>().PublishAsync(new ScriptRanEvent(_environment));
+
+            using var cts = new CancellationTokenSource(_eventTimeout);
+            while (!(await File.ReadAllTextAsync(_server.Project.ProjectFilePath.Path, cts.Token)).Contains(second))
+            {
+                await Task.Delay(20, cts.Token);
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+            _server.Project.ProjectDirectoryPath.DeleteIfExists();
+        }
     }
 
     private AppOmniSharpServer CreateServer(CodeToolingLanguage codeToolingLanguage) => new(

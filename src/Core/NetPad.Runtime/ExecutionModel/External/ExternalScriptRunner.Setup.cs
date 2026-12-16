@@ -100,7 +100,8 @@ public partial class ExternalScriptRunner
 
         _ = _appStatusMessagePublisher.PublishTransientAsync(_script.Id, "Resolving dependencies...");
 
-        // An assembly the script references brings along what its .deps.json file says it depends on
+        // An assembly the script references brings along what its .deps.json file says it depends on, and a
+        // folder is all its assemblies and what they depend on
         var fileDependencies = _script.Config.References
             .Select(reference => (Reference: reference, Dependencies: AssemblyFileDependencies.ResolveFor(reference)!))
             .Where(x => x.Dependencies != null)
@@ -110,7 +111,10 @@ public partial class ExternalScriptRunner
 
         // Resolve all assembly assets
         var referenceAssets = (
-                await references.GetAssetsAsync(_script.Config.TargetFrameworkVersion, _packageProvider)
+                // A folder's files are all in what was just worked out for it
+                await references
+                    .Where(reference => reference is not AssemblyFolderReference)
+                    .GetAssetsAsync(_script.Config.TargetFrameworkVersion, _packageProvider)
             )
             .Concat(fileDependencies.SelectMany(x => x.Dependencies.Assets))
             .DistinctBy(a => a.Path)

@@ -61,6 +61,18 @@ directory). An assembly with no `.deps.json` file is handled as described above.
 Rebuild your project after changing its packages so that the `.deps.json` file is up to date. If a package was removed
 from your NuGet package folder, restoring the project (`dotnet restore`) brings it back.
 
+#### A whole folder of assemblies
+
+Instead of picking assemblies one by one, you can reference a folder: click <kbd>Add folder…</kbd> in <kbd>
+References</kbd> and select it, for example the build or publish directory of a project. Your script then references
+every assembly in that folder, along with the NuGet packages and projects they depend on, as described above.
+
+NetPad looks at what the folder holds each time you run your script. When your project gains or loses an assembly,
+there is nothing to change in the script: build the project and run the script again.
+
+Selecting a folder reference in <kbd>References</kbd> lists the namespaces of the assemblies your own projects built,
+not those of every package they use.
+
 ## `InternalsVisibleTo`
 
 NetPad compiles your script into an assembly with the name "NetPadScript". To make the internals of your own assemblies

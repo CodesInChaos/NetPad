@@ -431,6 +431,247 @@ public class AssemblyFileDependenciesTests : IDisposable
         Assert.Empty(AssemblyFileDependencies.GetCandidateDepsFiles(Path.Combine(_root, "nowhere", "Lib.dll")));
     }
 
+    private AssemblyFileDependencies ResolveFolder(string[]? runtimeIdentifiers = null)
+    {
+        return AssemblyFileDependencies.ResolveFolder(_output, [_packages], runtimeIdentifiers ?? _linux);
+    }
+
+    [Fact]
+    public void ResolveFolder_ReturnsNone_WhenFolderDoesNotExist()
+    {
+        var dependencies = AssemblyFileDependencies.ResolveFolder(Path.Combine(_root, "nowhere"), [_packages], _linux);
+
+        Assert.Same(AssemblyFileDependencies.None, dependencies);
+    }
+
+    [Fact]
+    public void ResolveFolder_WithoutDepsFile_IsEveryAssemblyInTheFolder()
+    {
+        var a = Touch(InOutput("A.dll"));
+        var b = Touch(InOutput("B.dll"));
+        Touch(InOutput("notes.txt"));
+        Touch(InOutput("sub/C.dll"));
+
+        var dependencies = ResolveFolder();
+
+        Assert.Null(dependencies.DepsFilePath);
+        Assert.Equal(Sorted(a, b), PathsOf(dependencies));
+        Assert.Empty(dependencies.MissingFiles);
+    }
+
+    [Fact]
+    public void ResolveFolder_LibraryBuildOutput_IncludesTheLibraryAndItsPackagesFromThePackageFolder()
+    {
+        var lib = Touch(InOutput("Lib.dll"));
+        WriteDepsFile("Lib", $"{LibLibrary}, {PortableLibraries}");
+
+        var humanizer = Touch(InPackages("humanizer.core/2.14.1/lib/net6.0/Humanizer.dll"));
+        var sqlClient = Touch(InPackages("microsoft.data.sqlclient/5.1.9/runtimes/unix/lib/net6.0/Microsoft.Data.SqlClient.dll"));
+        var sqlite = Touch(InPackages("sqlitepclraw.lib.e_sqlite3/2.1.2/runtimes/linux-x64/native/libe_sqlite3.so"));
+
+        var dependencies = ResolveFolder();
+
+        Assert.Equal(InOutput("Lib.deps.json"), dependencies.DepsFilePath);
+        Assert.Equal(Sorted(lib, humanizer, sqlClient, sqlite), PathsOf(dependencies));
+        Assert.Empty(dependencies.MissingFiles);
+        Assert.Equal(10, dependencies.NetCoreAppMajorVersion);
+    }
+
+    [Fact]
+    public void ResolveFolder_AppBuildOutput_LeavesOutTheFileThatIsNotForThisPlatform()
+    {
+        // The top-level SqlClient is the platform-neutral one. The deps file picks the one under runtimes/, and
+        // the folder must not bring the other back in.
+        var app = Touch(InOutput("App.dll"));
+        var lib = Touch(InOutput("Lib.dll"));
+        var humanizer = Touch(InOutput("Humanizer.dll"));
+        Touch(InOutput("Microsoft.Data.SqlClient.dll"));
+        var sqlClient = Touch(InOutput("runtimes/unix/lib/net6.0/Microsoft.Data.SqlClient.dll"));
+        var sqlite = Touch(InOutput("runtimes/linux-x64/native/libe_sqlite3.so"));
+
+        WriteDepsFile(
+            "App",
+            $$"""
+              "App/1.0.0": { "dependencies": { "Lib": "1.0.0" }, "runtime": { "App.dll": {} } },
+              {{LibLibrary}},
+              {{PortableLibraries}}
+              """);
+
+        Assert.Equal(Sorted(app, lib, humanizer, sqlClient, sqlite), PathsOf(ResolveFolder()));
+    }
+
+    [Fact]
+    public void ResolveFolder_IncludesAssembliesThatNoDepsFileLists()
+    {
+        var lib = Touch(InOutput("Lib.dll"));
+        var humanizer = Touch(InOutput("Humanizer.dll"));
+        var plugin = Touch(InOutput("Plugin.dll"));
+
+        WriteDepsFile(
+            "Lib",
+            """
+            "Lib/1.0.0": { "dependencies": { "Humanizer.Core": "2.14.1" }, "runtime": { "Lib.dll": {} } },
+            "Humanizer.Core/2.14.1": { "runtime": { "lib/net6.0/Humanizer.dll": {} } }
+            """);
+
+        Assert.Equal(Sorted(lib, humanizer, plugin), PathsOf(ResolveFolder()));
+    }
+
+    [Fact]
+    public void ResolveFolder_SelfContainedPublish_LeavesOutTheBundledDotNet()
+    {
+        var app = Touch(InOutput("App.dll"));
+        var humanizer = Touch(InOutput("Humanizer.dll"));
+        Touch(InOutput("System.Private.CoreLib.dll"));
+        Touch(InOutput("System.Text.Json.dll"));
+
+        WriteDepsFile(
+            "App",
+            """
+            "App/1.0.0": {
+              "dependencies": {
+                "Humanizer.Core": "2.14.1",
+                "runtimepack.Microsoft.NETCore.App.Runtime.linux-x64": "10.0.1"
+              },
+              "runtime": { "App.dll": {} }
+            },
+            "runtimepack.Microsoft.NETCore.App.Runtime.linux-x64/10.0.1": {
+              "runtime": { "System.Private.CoreLib.dll": {}, "System.Text.Json.dll": {} }
+            },
+            "Humanizer.Core/2.14.1": { "runtime": { "lib/net6.0/Humanizer.dll": {} } }
+            """,
+            ".NETCoreApp,Version=v10.0/linux-x64");
+
+        Assert.Equal(Sorted(app, humanizer), PathsOf(ResolveFolder()));
+    }
+
+    [Fact]
+    public void ResolveFolder_CombinesEveryDepsFileInTheFolder()
+    {
+        var app = Touch(InOutput("App.dll"));
+        var tests = Touch(InOutput("Tests.dll"));
+        var humanizer = Touch(InOutput("Humanizer.dll"));
+
+        WriteDepsFile(
+            "App",
+            """
+            "App/1.0.0": { "dependencies": { "Humanizer.Core": "2.14.1" }, "runtime": { "App.dll": {} } },
+            "Humanizer.Core/2.14.1": { "runtime": { "lib/net6.0/Humanizer.dll": {} } }
+            """,
+            ".NETCoreApp,Version=v8.0");
+        WriteDepsFile(
+            "Tests",
+            """
+            "Tests/1.0.0": { "dependencies": { "Unrelated": "1.0.0" }, "runtime": { "Tests.dll": {} } },
+            "Unrelated/1.0.0": { "runtime": { "lib/net8.0/Unrelated.dll": {} } }
+            """);
+
+        var dependencies = ResolveFolder();
+
+        Assert.Equal(Sorted(app, tests, humanizer), PathsOf(dependencies));
+        Assert.Equal([new MissingDependencyFile("Unrelated", "1.0.0", "Unrelated.dll")], dependencies.MissingFiles);
+        Assert.Equal(10, dependencies.NetCoreAppMajorVersion);
+    }
+
+    [Fact]
+    public void ResolveFor_ResolvesAssemblyFilesAndFolders_AndNothingElse()
+    {
+        var lib = Touch(InOutput("Lib.dll"));
+        var other = Touch(InOutput("Other.dll"));
+
+        var forFolder = AssemblyFileDependencies.ResolveFor(new AssemblyFolderReference(_output));
+        var forFile = AssemblyFileDependencies.ResolveFor(new AssemblyFileReference(lib));
+        var forPackage = AssemblyFileDependencies.ResolveFor(new PackageReference("Some.Package", "Some", "1.0.0"));
+
+        Assert.Equal(Sorted(lib, other), PathsOf(forFolder!));
+        Assert.Same(AssemblyFileDependencies.None, forFile);
+        Assert.Null(forPackage);
+    }
+
+    [Fact]
+    public void GetProjectAssemblies_IsWhatTheProjectsBuilt_WhenADepsFileTellsThemApart()
+    {
+        var app = Touch(InOutput("App.dll"));
+        var lib = Touch(InOutput("Lib.dll"));
+        Touch(InOutput("Humanizer.dll"));
+
+        // Not from a package either: put there some other way
+        var plugin = Touch(InOutput("Plugin.dll"));
+
+        WriteDepsFile(
+            "App",
+            """
+            "App/1.0.0": { "dependencies": { "Lib": "1.0.0" }, "runtime": { "App.dll": {} } },
+            "Lib/1.0.0": { "dependencies": { "Humanizer.Core": "2.14.1" }, "runtime": { "Lib.dll": {} } },
+            "Humanizer.Core/2.14.1": { "runtime": { "lib/net6.0/Humanizer.dll": {} } }
+            """);
+
+        Assert.Equal(Sorted(app, lib, plugin), AssemblyFileDependencies.GetProjectAssemblies(_output).Order());
+    }
+
+    [Fact]
+    public void GetProjectAssemblies_IsEveryAssembly_WhenThereIsNoDepsFile()
+    {
+        var a = Touch(InOutput("A.dll"));
+        var b = Touch(InOutput("B.dll"));
+
+        Assert.Equal(Sorted(a, b), AssemblyFileDependencies.GetProjectAssemblies(_output).Order());
+    }
+
+    [Fact]
+    public void ResolveFolder_IgnoresADepsFileWhoseAssemblyIsNotThere()
+    {
+        var app = Touch(InOutput("App.dll"));
+        WriteDepsFile("App", """ "App/1.0.0": { "runtime": { "App.dll": {} } } """);
+
+        // Left behind by an assembly that is no longer there. What it lists is nothing the folder needs.
+        WriteDepsFile(
+            "Old",
+            """
+            "Old/1.0.0": { "dependencies": { "Humanizer.Core": "2.14.1" }, "runtime": { "Old.dll": {} } },
+            "Humanizer.Core/2.14.1": { "runtime": { "lib/net6.0/Humanizer.dll": {} } }
+            """);
+
+        var dependencies = ResolveFolder();
+
+        Assert.Equal([app], PathsOf(dependencies));
+        Assert.Empty(dependencies.MissingFiles);
+    }
+
+    [Fact]
+    public void ResolveFolder_SelfContainedPublishWithoutItsDepsFile_LeavesOutWhatDotNetHas()
+    {
+        var app = Touch(InOutput("App.dll"));
+        var humanizer = Touch(InOutput("Humanizer.dll"));
+        Touch(InOutput("System.Private.CoreLib.dll"));
+        Touch(InOutput("System.Runtime.dll"));
+        Touch(InOutput("System.Linq.Expressions.dll"));
+
+        Assert.Equal(Sorted(app, humanizer), PathsOf(ResolveFolder()));
+    }
+
+    [Fact]
+    public void ResolveFolder_KeepsAnAssemblyDotNetAlsoHas_WhenTheFolderDoesNotCarryDotNet()
+    {
+        // Put there by a package, not by a copy of .NET
+        var app = Touch(InOutput("App.dll"));
+        var linq = Touch(InOutput("System.Linq.Expressions.dll"));
+
+        Assert.Equal(Sorted(app, linq), PathsOf(ResolveFolder()));
+    }
+
+    [Fact]
+    public void GetCompilationHints_SaysWhenAFolderHasNoAssemblies()
+    {
+        var reference = new AssemblyFolderReference(Path.Combine(_root, "not-built"));
+        var dependencies = AssemblyFileDependencies.ResolveFor(reference)!;
+
+        var hint = Assert.Single(dependencies.GetCompilationHints(reference, DotNetFrameworkVersion.DotNet10, false));
+
+        Assert.Contains("does not exist or has no assemblies", hint);
+        Assert.Contains(reference.FolderPath, hint);
+    }
+
     [Fact]
     public void GetCompilationHints_SaysWhenAnAssemblyFileDoesNotExist()
     {
@@ -447,13 +688,49 @@ public class AssemblyFileDependenciesTests : IDisposable
     {
         var lib = Touch(InOutput("Lib.dll"));
 
-        var reference = new AssemblyFileReference(lib);
-        var dependencies = AssemblyFileDependencies.ResolveFor(reference)!;
+        foreach (Reference reference in new Reference[] { new AssemblyFileReference(lib), new AssemblyFolderReference(_output) })
+        {
+            var dependencies = AssemblyFileDependencies.ResolveFor(reference)!;
 
-        Assert.Empty(dependencies.GetCompilationHints(reference, DotNetFrameworkVersion.DotNet10, false));
-        Assert.Empty(dependencies.GetWarnings(reference));
+            Assert.Empty(dependencies.GetCompilationHints(reference, DotNetFrameworkVersion.DotNet10, false));
+            Assert.Empty(dependencies.GetWarnings(reference));
+        }
     }
 
+    [Fact]
+    public void GetWarnings_NamesAFolderByItsPath()
+    {
+        Touch(InOutput("Lib.dll"));
+        WriteDepsFile(
+            "Lib",
+            """
+            "Lib/1.0.0": { "dependencies": { "Humanizer.Core": "2.14.1" }, "runtime": { "Lib.dll": {} } },
+            "Humanizer.Core/2.14.1": { "runtime": { "lib/net6.0/Humanizer.dll": {} } }
+            """);
+
+        var reference = new AssemblyFolderReference(_output);
+        var dependencies = AssemblyFileDependencies.ResolveFolder(_output, [_packages], _linux);
+
+        var warning = Assert.Single(dependencies.GetWarnings(reference));
+
+        Assert.Contains($"'output' ({_output})", warning);
+        Assert.Contains("Humanizer.dll (Humanizer.Core 2.14.1)", warning);
+    }
+
+
+    [Fact]
+    public void ResolveFolder_SelfContainedPublishWithoutItsDepsFile_KeepsWhatOnlyAspNetHas()
+    {
+        // A script only gets ASP.NET Core's assemblies if it asks for them, so the folder's own are not left out,
+        // whether or not the process that resolves the folder runs on ASP.NET Core
+        var app = Touch(InOutput("App.dll"));
+        var logging = Touch(InOutput("Microsoft.Extensions.Logging.dll"));
+        var aspNet = Touch(InOutput("Microsoft.AspNetCore.Http.dll"));
+        Touch(InOutput("System.Private.CoreLib.dll"));
+        Touch(InOutput("System.Runtime.dll"));
+
+        Assert.Equal(Sorted(app, logging, aspNet), PathsOf(ResolveFolder()));
+    }
 
     [Theory]
     [InlineData("/usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.1/System.Runtime.dll", "Microsoft.NETCore.App", true)]
@@ -475,6 +752,16 @@ public class AssemblyFileDependenciesTests : IDisposable
         Assert.True(InstalledFrameworkAssemblies.IsIn("System.Runtime", DotNetRuntimeVersion.NetCoreFrameworkName));
         Assert.False(InstalledFrameworkAssemblies.IsIn("System.Runtime", DotNetRuntimeVersion.AspNetCoreFrameworkName));
         Assert.False(InstalledFrameworkAssemblies.IsIn("NetPad.Runtime", DotNetRuntimeVersion.NetCoreFrameworkName));
+    }
+
+    [Fact]
+    public void GetProjectAssemblies_LeavesOutTheBundledDotNet_WhenThereIsNoDepsFile()
+    {
+        var app = Touch(InOutput("App.dll"));
+        Touch(InOutput("System.Private.CoreLib.dll"));
+        Touch(InOutput("System.Runtime.dll"));
+
+        Assert.Equal([app], AssemblyFileDependencies.GetProjectAssemblies(_output));
     }
 
     /// <summary>
@@ -507,6 +794,7 @@ public class AssemblyFileDependenciesTests : IDisposable
         WriteDepsFile("Lib", """ "Lib/1.0.0": { "runtime": { "Lib.dll": {} } } """);
 
         Assert.Equal(expected, Resolve("Lib.dll").UsesAspNet);
+        Assert.Equal(expected, ResolveFolder().UsesAspNet);
     }
 
     [Fact]
@@ -602,5 +890,21 @@ public class AssemblyFileDependenciesTests : IDisposable
 
         Assert.Empty(dependencies.SatelliteAssemblies);
         Assert.Empty(dependencies.MissingFiles);
+    }
+
+    [Fact]
+    public void ResolveFolder_FindsResourceAssembliesThatNoDepsFileLists()
+    {
+        var lib = Touch(InOutput("Lib.dll"));
+        var german = Touch(InOutput("de/Lib.resources.dll"));
+        var french = Touch(InOutput("fr/Lib.resources.dll"));
+
+        // Not the resources of an assembly in the folder
+        Touch(InOutput("de/Gone.resources.dll"));
+
+        var dependencies = ResolveFolder();
+
+        Assert.Equal([lib], PathsOf(dependencies));
+        Assert.Equal([(german, "de"), (french, "fr")], SatellitesOf(dependencies));
     }
 }

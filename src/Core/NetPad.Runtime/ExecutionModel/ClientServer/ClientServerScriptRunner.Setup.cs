@@ -224,7 +224,7 @@ public partial class ClientServerScriptRunner
     }
 
     /// <summary>
-    /// Whether the files that the script's assembly references came to are all still there. The
+    /// Whether the files that the script's assembly and folder references came to are all still there. The
     /// fingerprint covers a reference's own folder, but a file that was found elsewhere (in a NuGet package
     /// folder) can go away without the fingerprint changing.
     /// </summary>

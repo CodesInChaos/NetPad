@@ -8,7 +8,9 @@ namespace NetPad.Apps.Mcp.Tools;
 public class UpdateScriptReferencesTool
 {
     [McpServerTool(Name = "update_script_references", Destructive = false, Idempotent = true), Description(
-         "Add or remove NuGet package references and assembly file references on an open script. " +
+         "Add or remove NuGet package references and assembly references on an open script. An assembly " +
+         "reference is a .dll file, or a folder (such as a project's build output folder) to reference every " +
+         "assembly in it; either brings along the NuGet packages its project depends on. " +
          "Use search_packages to find available packages and get_package_versions to find available versions if needed. " +
          "If a package version is omitted, the latest stable version will be resolved automatically.")]
     public static async Task<string> UpdateScriptReferences(
@@ -18,9 +20,10 @@ public class UpdateScriptReferencesTool
         PackageInput[]? addPackages = null,
         [Description("NuGet package IDs to remove (e.g. ['Newtonsoft.Json', 'Dapper'])")]
         string[]? removePackages = null,
-        [Description("Assembly file paths to add (e.g. ['/path/to/MyLib.dll'])")]
+        [Description("Paths of assembly files or of folders of assemblies to add " +
+                     "(e.g. ['/path/to/MyLib.dll', '/path/to/MyProject/bin/Debug/net10.0'])")]
         string[]? addAssemblies = null,
-        [Description("Assembly file paths to remove (e.g. ['/path/to/MyLib.dll'])")]
+        [Description("Paths of assembly files or of folders of assemblies to remove (e.g. ['/path/to/MyLib.dll'])")]
         string[]? removeAssemblies = null,
         CancellationToken cancellationToken = default)
     {
@@ -70,10 +73,13 @@ public class UpdateScriptReferencesTool
 
         if (removeAssemblies is { Length: > 0 })
         {
-            var removeSet = new HashSet<string>(removeAssemblies, StringComparer.OrdinalIgnoreCase);
+            var removeSet = new HashSet<string>(
+                removeAssemblies.Select(PackageReferenceHelper.NormalizeAssemblyPath),
+                StringComparer.OrdinalIgnoreCase);
+
             var removed = newRefs.RemoveAll(r =>
-                r.Discriminator == ReferenceDto.AssemblyFileReferenceDiscriminator
-                && r.AssemblyPath != null && removeSet.Contains(r.AssemblyPath));
+                r.AssemblyOrFolderPath != null
+                && removeSet.Contains(PackageReferenceHelper.NormalizeAssemblyPath(r.AssemblyOrFolderPath)));
 
             if (removed > 0)
             {
@@ -112,8 +118,11 @@ public class UpdateScriptReferencesTool
             foreach (var asmPath in addAssemblies)
             {
                 var alreadyExists = newRefs.Any(r =>
-                    r.Discriminator == ReferenceDto.AssemblyFileReferenceDiscriminator
-                    && string.Equals(r.AssemblyPath, asmPath, StringComparison.OrdinalIgnoreCase));
+                    r.AssemblyOrFolderPath != null
+                    && string.Equals(
+                        PackageReferenceHelper.NormalizeAssemblyPath(r.AssemblyOrFolderPath),
+                        PackageReferenceHelper.NormalizeAssemblyPath(asmPath),
+                        StringComparison.OrdinalIgnoreCase));
 
                 if (alreadyExists)
                 {
@@ -122,7 +131,17 @@ public class UpdateScriptReferencesTool
 
                 var refDto = PackageReferenceHelper.CreateAssemblyRef(asmPath);
                 newRefs.Add(refDto);
-                changes.Add($"added assembly {refDto.Title}");
+                // A path that is not there may be a project that is yet to be built, or a mistake. Whether it
+                // was taken for a file or for a folder was then a guess from its spelling, so say what was made
+                // of it.
+                var kind = refDto.Discriminator == ReferenceDto.AssemblyFolderReferenceDiscriminator
+                    ? "folder"
+                    : "assembly";
+
+                changes.Add(PackageReferenceHelper.PathExists(asmPath)
+                    ? $"added {kind} {refDto.Title}"
+                    : $"added {kind} {refDto.Title} (nothing exists at '{asmPath}' yet; it was taken to be " +
+                      (kind == "folder" ? "a folder" : "an assembly file") + ")");
             }
         }
 

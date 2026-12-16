@@ -4497,6 +4497,11 @@ export abstract class Reference implements IReference {
             result.init(data);
             return result;
         }
+        if (data["discriminator"] === "AssemblyFolderReference") {
+            let result = new AssemblyFolderReference();
+            result.init(data);
+            return result;
+        }
         if (data["discriminator"] === "AssemblyImageReference") {
             let result = new AssemblyImageReference();
             result.init(data);
@@ -4568,6 +4573,49 @@ export class AssemblyFileReference extends Reference implements IAssemblyFileRef
 /** A reference to an assembly file on disk. */
 export interface IAssemblyFileReference extends IReference {
     assemblyPath: string;
+}
+
+/** A reference to every assembly in a folder on disk, such as the output folder of a project. What the folder holds is looked at each time the reference is used, so it follows the project as it gains and loses assemblies. */
+export class AssemblyFolderReference extends Reference implements IAssemblyFolderReference {
+    folderPath!: string;
+
+    constructor(data?: IAssemblyFolderReference) {
+        super(data);
+        this._discriminator = "AssemblyFolderReference";
+    }
+
+    override init(_data?: any) {
+        super.init(_data);
+        if (_data) {
+            this.folderPath = _data["folderPath"];
+        }
+    }
+
+    static override fromJS(data: any): AssemblyFolderReference {
+        data = typeof data === 'object' ? data : {};
+        let result = new AssemblyFolderReference();
+        result.init(data);
+        return result;
+    }
+
+    override toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["folderPath"] = this.folderPath;
+        super.toJSON(data);
+        return data;
+    }
+
+    clone(): AssemblyFolderReference {
+        const json = this.toJSON();
+        let result = new AssemblyFolderReference();
+        result.init(json);
+        return result;
+    }
+}
+
+/** A reference to every assembly in a folder on disk, such as the output folder of a project. What the folder holds is looked at each time the reference is used, so it follows the project as it gains and loses assemblies. */
+export interface IAssemblyFolderReference extends IReference {
+    folderPath: string;
 }
 
 /** An reference to an in-memory assembly. */

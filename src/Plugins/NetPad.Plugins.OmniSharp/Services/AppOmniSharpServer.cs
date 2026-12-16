@@ -542,7 +542,7 @@ public class AppOmniSharpServer(
 
     # region Event Handlers
 
-    private void InitializeEventHandlers()
+    internal void InitializeEventHandlers()
     {
         Subscribe<ScriptCodeUpdatedEvent>(async ev =>
         {
@@ -603,8 +603,8 @@ public class AppOmniSharpServer(
             await SyncScriptReferencesAsync(afterRun: false);
         });
 
-        // What a reference to an assembly file comes to follows the project it comes from: a rebuild can add
-        // and remove assemblies. A run takes that in, so the editor should too.
+        // What a reference to an assembly file or to a folder comes to follows the project it comes from: a
+        // rebuild can add and remove assemblies. A run takes that in, so the editor should too.
         Subscribe<ScriptRanEvent>(async ev =>
         {
             if (ev.ScriptEnvironment.Script.Id != environment.Script.Id) return;

@@ -36,6 +36,7 @@ public sealed record AssemblyFileDependencies(
     bool UsesAspNet)
 {
     private const string DepsFileExtension = ".deps.json";
+    private const string CoreLibraryFileName = "System.Private.CoreLib.dll";
 
     /// <summary>
     /// The dependencies of an assembly that has no <c>.deps.json</c> file.
@@ -90,6 +91,13 @@ public sealed record AssemblyFileDependencies(
     {
         var description = Describe(reference);
 
+        if (reference is AssemblyFolderReference && Assets.Count == 0)
+        {
+            yield return
+                $"Reference {description} is a folder that does not exist or has no assemblies in it. If it is " +
+                "the output folder of a project, build the project.";
+        }
+
         if (reference is AssemblyFileReference file && !File.Exists(file.AssemblyPath))
         {
             yield return
@@ -115,11 +123,14 @@ public sealed record AssemblyFileDependencies(
     }
 
     /// <summary>
-    /// Names a reference in a message.
+    /// Names a reference in a message. A folder is named with its path: its title is only the folder's name, and
+    /// the output folders of different projects are all named after the same target framework.
     /// </summary>
     private static string Describe(Reference reference)
     {
-        return $"'{reference.Title}'";
+        return reference is AssemblyFolderReference folder
+            ? $"'{folder.Title}' ({folder.FolderPath})"
+            : $"'{reference.Title}'";
     }
 
     /// <summary>
@@ -222,17 +233,211 @@ public sealed record AssemblyFileDependencies(
     }
 
     /// <summary>
-    /// Works out which files a reference that the user added brings along with it: the dependencies of an assembly
-    /// file.
+    /// Works out which files a folder of assemblies comes to: the assemblies in it, and what the <c>.deps.json</c>
+    /// files in it say they depend on. Going by the <c>.deps.json</c> files matters even though the assemblies are
+    /// right there: a class library's folder does not hold its packages, and an app's folder has two files for an
+    /// assembly that differs by platform, of which only one is right.
     /// </summary>
-    /// <returns>The files, or <c>null</c> if the reference is not an assembly file.</returns>
+    /// <param name="folderPath">The path of the folder.</param>
+    /// <param name="packageFolders">
+    /// The folders to look for packages in. Defaults to the folders NuGet is configured to use for the folder.
+    /// </param>
+    /// <param name="runtimeIdentifiers">
+    /// The runtime identifiers to pick platform-specific files for, most specific first. Defaults to
+    /// <see cref="RuntimeIdentifierChain.Current"/>.
+    /// </param>
+    /// <returns>The files, or <see cref="None"/> if the folder does not exist or could not be read.</returns>
+    public static AssemblyFileDependencies ResolveFolder(
+        string folderPath,
+        IReadOnlyList<string>? packageFolders = null,
+        IReadOnlyList<string>? runtimeIdentifiers = null)
+    {
+        return Try.Run(() => ResolveFolderCore(folderPath, packageFolders, runtimeIdentifiers), None)!;
+    }
+
+    /// <summary>
+    /// Works out which files a reference that the user added brings along with it: the dependencies of an assembly
+    /// file, or everything a folder of assemblies comes to.
+    /// </summary>
+    /// <returns>The files, or <c>null</c> if the reference is not an assembly file or a folder of assemblies.</returns>
     public static AssemblyFileDependencies? ResolveFor(Reference reference)
     {
         return reference switch
         {
             AssemblyFileReference file when !string.IsNullOrWhiteSpace(file.AssemblyPath) => Resolve(file.AssemblyPath),
+            AssemblyFolderReference folder when !string.IsNullOrWhiteSpace(folder.FolderPath) =>
+                ResolveFolder(folder.FolderPath),
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Gets the assemblies in a folder that are not there because a package brought them: the ones the folder's
+    /// own projects built, and any that no <c>.deps.json</c> file in the folder lists. These are the assemblies
+    /// whose namespaces a user would want to import. Without a <c>.deps.json</c> file there is no telling a
+    /// package's assembly apart, and every assembly in the folder counts.
+    /// </summary>
+    /// <param name="folderPath">The path of the folder.</param>
+    /// <returns>The paths of the assemblies. Empty if the folder does not exist or could not be read.</returns>
+    public static IReadOnlyList<string> GetProjectAssemblies(string folderPath)
+    {
+        return Try.Run(() =>
+        {
+            folderPath = Path.GetFullPath(folderPath);
+
+            var libraries = GetDepsFilesIn(folderPath)
+                .Select(depsFilePath => Try.Run(() => DepsFile.Read(depsFilePath)))
+                .OfType<DepsFile>()
+                .SelectMany(depsFile => depsFile.Libraries)
+                .ToArray();
+
+            var fromPackages = libraries
+                .Where(library => !library.Type.Equals("project", StringComparison.OrdinalIgnoreCase))
+                .SelectMany(library => library.Assets)
+                .Select(asset => asset.FileName)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var bundlesUnaccountedForDotNet = BundlesUnaccountedForDotNet(folderPath, fromPackages);
+
+            return (IReadOnlyList<string>)GetAssembliesIn(folderPath)
+                .Where(assemblyPath => !fromPackages.Contains(Path.GetFileName(assemblyPath)))
+                .Where(assemblyPath => !bundlesUnaccountedForDotNet || !IsPartOfDotNet(assemblyPath))
+                .ToArray();
+        }, [])!;
+    }
+
+    private static AssemblyFileDependencies ResolveFolderCore(
+        string folderPath,
+        IReadOnlyList<string>? packageFolders,
+        IReadOnlyList<string>? runtimeIdentifiers)
+    {
+        folderPath = Path.GetFullPath(folderPath);
+
+        if (!Directory.Exists(folderPath))
+        {
+            return None;
+        }
+
+        runtimeIdentifiers ??= RuntimeIdentifierChain.Current;
+
+        var lazyPackageFolders = new Lazy<IReadOnlyList<string>>(
+            () => packageFolders ?? GetNuGetPackageFolders(folderPath));
+
+        var found = new FoundFiles();
+
+        string? firstDepsFilePath = null;
+        int? netCoreAppMajorVersion = null;
+        var usesAspNet = false;
+
+        foreach (var depsFilePath in GetDepsFilesIn(folderPath))
+        {
+            var depsFile = Try.Run(() => DepsFile.Read(depsFilePath));
+            if (depsFile == null)
+            {
+                continue;
+            }
+
+            firstDepsFilePath ??= depsFilePath;
+            usesAspNet |= RunsOnAspNet(depsFilePath);
+
+            if (depsFile.NetCoreAppMajorVersion > (netCoreAppMajorVersion ?? 0))
+            {
+                netCoreAppMajorVersion = depsFile.NetCoreAppMajorVersion;
+            }
+
+            AddLibraryAssets(
+                depsFile.Libraries,
+                folderPath,
+                runtimeIdentifiers,
+                lazyPackageFolders,
+                found);
+        }
+
+        var bundlesUnaccountedForDotNet = BundlesUnaccountedForDotNet(folderPath, found.AccountedForFileNames);
+
+        // Then what no .deps.json file accounts for: the folder may have none, or hold assemblies that were put
+        // there some other way. What one does account for is left to it. That keeps out the file it did not pick
+        // (the platform-neutral one, when there is one for this platform) and a self-contained app's copy of .NET.
+        foreach (var assemblyPath in GetAssembliesIn(folderPath))
+        {
+            if (found.AccountedForFileNames.Contains(Path.GetFileName(assemblyPath)))
+            {
+                continue;
+            }
+
+            if (bundlesUnaccountedForDotNet && IsPartOfDotNet(assemblyPath))
+            {
+                continue;
+            }
+
+            if (found.SeenPaths.Add(assemblyPath))
+            {
+                found.Assets.Add(new ReferenceAsset(assemblyPath));
+            }
+        }
+
+        AddUnaccountedForSatelliteAssemblies(folderPath, found);
+
+        return new AssemblyFileDependencies(
+            firstDepsFilePath,
+            found.Assets,
+            found.Missing.Distinct().ToArray(),
+            netCoreAppMajorVersion,
+            usesAspNet || UsesAspNetWithoutBringingIt(found))
+        {
+            SatelliteAssemblies = found.Satellites
+        };
+    }
+
+    /// <summary>
+    /// Whether a folder carries a copy of .NET that no <c>.deps.json</c> file accounts for. A folder that holds
+    /// .NET's core library carries a whole copy of .NET: it is the output of a self-contained app. A
+    /// <c>.deps.json</c> file says which files those are. Without one, <see cref="IsPartOfDotNet"/> has to.
+    /// </summary>
+    private static bool BundlesUnaccountedForDotNet(string folderPath, HashSet<string> accountedForFileNames)
+    {
+        return !accountedForFileNames.Contains(CoreLibraryFileName)
+               && File.Exists(Path.Combine(folderPath, CoreLibraryFileName));
+    }
+
+    /// <summary>
+    /// Whether an assembly is one that every script already gets from the installed .NET, going by its name.
+    /// Scripts run on the installed .NET, and its assemblies are not for referencing a second time. That is only
+    /// the base framework: a script gets ASP.NET Core's assemblies only if it asks for them, so a folder's own
+    /// copies of those stay, and the compiler and the script host each pick between a copy and the installed one.
+    /// </summary>
+    private static bool IsPartOfDotNet(string assemblyPath)
+    {
+        return InstalledFrameworkAssemblies.IsIn(
+            Path.GetFileNameWithoutExtension(assemblyPath),
+            DotNetRuntimeVersion.NetCoreFrameworkName);
+    }
+
+    /// <summary>
+    /// Adds the resource assemblies in a folder's culture sub-directories (<c>de/Lib.resources.dll</c>) that go
+    /// with an assembly of the folder and that no <c>.deps.json</c> file listed.
+    /// </summary>
+    private static void AddUnaccountedForSatelliteAssemblies(string folderPath, FoundFiles found)
+    {
+        const string satelliteSuffix = ".resources.dll";
+
+        var assemblyNames = found.Assets
+            .Select(asset => Path.GetFileNameWithoutExtension(asset.Path))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var cultureDirectory in Directory.GetDirectories(folderPath).OrderBy(d => d, StringComparer.Ordinal))
+        {
+            foreach (var path in Directory.GetFiles(cultureDirectory, "*" + satelliteSuffix)
+                         .OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var parentName = Path.GetFileName(path)[..^satelliteSuffix.Length];
+
+                if (assemblyNames.Contains(parentName) && found.SeenPaths.Add(path))
+                {
+                    found.Satellites.Add(new SatelliteAssembly(path, Path.GetFileName(cultureDirectory)));
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -283,6 +488,13 @@ public sealed record AssemblyFileDependencies(
             .ToArray();
     }
 
+    private static string[] GetAssembliesIn(string directory)
+    {
+        return Directory.GetFiles(directory, "*.dll")
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToArray();
+    }
+
     /// <summary>
     /// What resolving has come to so far.
     /// </summary>
@@ -302,6 +514,9 @@ public sealed record AssemblyFileDependencies(
 
         /// <summary>The paths of the files that were found, to add each only once.</summary>
         public HashSet<string> SeenPaths { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The name of every file a library listed, whether or not the file was picked.</summary>
+        public HashSet<string> AccountedForFileNames { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -321,6 +536,8 @@ public sealed record AssemblyFileDependencies(
     {
         foreach (var library in libraries)
         {
+            found.AccountedForFileNames.UnionWith(library.Assets.Select(asset => asset.FileName));
+
             // A self-contained app carries its own copy of .NET. Scripts run on the installed .NET instead.
             if (library.Type.Equals("runtimepack", StringComparison.OrdinalIgnoreCase))
             {

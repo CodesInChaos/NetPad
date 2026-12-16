@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Microsoft.AspNetCore.Mvc;
 using NetPad.Assemblies;
@@ -24,6 +25,32 @@ public class AssembliesController(IPackageProvider packageProvider) : Controller
             using var assemblyInfoReader = new AssemblyInfoReader(assemblyFileReference.AssemblyPath);
 
             return assemblyInfoReader.GetNamespaces();
+        }
+
+        if (reference is AssemblyFolderReference assemblyFolderReference)
+        {
+            if (!Directory.Exists(assemblyFolderReference.FolderPath))
+                throw new Exception($"Folder does not exist: {assemblyFolderReference.FolderPath}");
+
+            var namespaces = new HashSet<string>();
+
+            // The namespaces of what the folder's own projects built, not of every package they use
+            foreach (var assemblyPath in AssemblyFileDependencies.GetProjectAssemblies(assemblyFolderReference.FolderPath))
+            {
+                if (!AssemblyInfoReader.IsManaged(assemblyPath))
+                {
+                    continue;
+                }
+
+                using var assemblyInfoReader = new AssemblyInfoReader(assemblyPath);
+
+                foreach (var ns in assemblyInfoReader.GetNamespaces())
+                {
+                    namespaces.Add(ns);
+                }
+            }
+
+            return namespaces;
         }
 
         if (reference is PackageReference packageReference)

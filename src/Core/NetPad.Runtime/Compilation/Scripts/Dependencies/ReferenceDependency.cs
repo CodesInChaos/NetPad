@@ -17,14 +17,14 @@ public record ReferenceDependency(Reference Reference, Dependant Dependant, Depe
     /// <summary>
     /// Whether an assembly file brings along the files its <c>.deps.json</c> file says it depends on (see
     /// <see cref="NetPad.DotNet.References.AssemblyFileDependencies"/>). Set this for a reference the user added:
-    /// an assembly in the output of the project it was built from. Leave it off for an
+    /// an assembly in the output of the project it was built from, or that whole folder. Leave it off for an
     /// assembly NetPad supplies itself: the <c>.deps.json</c> file beside one of those lists NetPad's own packages.
     /// </summary>
     public bool IncludeAssemblyFileDependencies { get; init; }
 
     /// <summary>
     /// What the reference's <c>.deps.json</c> file says it depends on. Only set, once assets are loaded, when
-    /// <see cref="IncludeAssemblyFileDependencies"/> is on and the reference is an assembly file.
+    /// <see cref="IncludeAssemblyFileDependencies"/> is on and the reference is an assembly file or a folder.
     /// </summary>
     public AssemblyFileDependencies? AssemblyFileDependencies { get; private set; }
 
@@ -36,6 +36,13 @@ public record ReferenceDependency(Reference Reference, Dependant Dependant, Depe
         if (IncludeAssemblyFileDependencies)
         {
             AssemblyFileDependencies = AssemblyFileDependencies.ResolveFor(Reference);
+        }
+
+        // A folder is nothing but the files that were just worked out
+        if (AssemblyFileDependencies != null && Reference is AssemblyFolderReference)
+        {
+            Assets = AssemblyFileDependencies.Assets.ToArray();
+            return;
         }
 
         var assets = await Reference.GetAssetsAsync(dotNetFrameworkVersion, packageProvider, cancellationToken);

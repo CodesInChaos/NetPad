@@ -35,6 +35,13 @@ public class UpdateScriptReferencesToolTests
         AssemblyPath = path
     };
 
+    private static ReferenceDto FolderRef(string path) => new()
+    {
+        Discriminator = ReferenceDto.AssemblyFolderReferenceDiscriminator,
+        Title = Path.GetFileName(path),
+        FolderPath = path
+    };
+
     [Fact]
     public async Task InvalidScriptId_ReturnsError()
     {
@@ -164,6 +171,7 @@ public class UpdateScriptReferencesToolTests
             client, scriptId.ToString(), addAssemblies: ["/path/to/MyLib.dll"]);
 
         Assert.Contains("added assembly MyLib.dll", result);
+        Assert.Contains("nothing exists at '/path/to/MyLib.dll' yet; it was taken to be an assembly file", result);
         var putRequest = handler.Requests.First(r => r.Method == HttpMethod.Put);
         Assert.Contains("AssemblyFileReference", putRequest.Body);
         Assert.Contains("/path/to/MyLib.dll", putRequest.Body);
@@ -196,6 +204,125 @@ public class UpdateScriptReferencesToolTests
             client, scriptId.ToString(), removeAssemblies: ["/path/to/MyLib.dll"]);
 
         Assert.Contains("removed 1 assembly reference(s)", result);
+    }
+
+    [Fact]
+    public async Task AddAssembly_ThatIsAFolder_AddsAFolderReference()
+    {
+        var folder = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            var (client, handler) = CreateClient();
+            var scriptId = Guid.NewGuid();
+            handler.Setup(HttpMethod.Get, $"/scripts/{scriptId}", HttpStatusCode.OK,
+                ScriptWithRefs(scriptId));
+            handler.Setup(HttpMethod.Put, $"/scripts/{scriptId}/references", HttpStatusCode.NoContent);
+
+            var result = await UpdateScriptReferencesTool.UpdateScriptReferences(
+                client, scriptId.ToString(), addAssemblies: [folder]);
+
+            Assert.Contains($"added folder {Path.GetFileName(folder)}", result);
+            Assert.DoesNotContain("nothing exists", result);
+            var putRequest = handler.Requests.First(r => r.Method == HttpMethod.Put);
+            Assert.Contains("AssemblyFolderReference", putRequest.Body);
+            Assert.Contains("folderPath", putRequest.Body);
+            Assert.DoesNotContain("AssemblyFileReference", putRequest.Body);
+        }
+        finally
+        {
+            Directory.Delete(folder);
+        }
+    }
+
+    [Fact]
+    public async Task AddAssembly_FolderAlreadyReferenced_NoChangesNeeded()
+    {
+        var folder = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            var (client, handler) = CreateClient();
+            var scriptId = Guid.NewGuid();
+            handler.Setup(HttpMethod.Get, $"/scripts/{scriptId}", HttpStatusCode.OK,
+                ScriptWithRefs(scriptId, FolderRef(folder)));
+
+            var result = await UpdateScriptReferencesTool.UpdateScriptReferences(
+                client, scriptId.ToString(), addAssemblies: [folder]);
+
+            Assert.Contains("No changes needed", result);
+        }
+        finally
+        {
+            Directory.Delete(folder);
+        }
+    }
+
+    [Fact]
+    public async Task RemoveAssembly_ExistingFolder_RemovesFromReferences()
+    {
+        var (client, handler) = CreateClient();
+        var scriptId = Guid.NewGuid();
+        handler.Setup(HttpMethod.Get, $"/scripts/{scriptId}", HttpStatusCode.OK,
+            ScriptWithRefs(scriptId, FolderRef("/path/to/output"), AssemblyRef("/path/to/MyLib.dll")));
+        handler.Setup(HttpMethod.Put, $"/scripts/{scriptId}/references", HttpStatusCode.NoContent);
+
+        var result = await UpdateScriptReferencesTool.UpdateScriptReferences(
+            client, scriptId.ToString(), removeAssemblies: ["/path/to/output"]);
+
+        Assert.Contains("removed 1 assembly reference(s)", result);
+        var putRequest = handler.Requests.First(r => r.Method == HttpMethod.Put);
+        Assert.DoesNotContain("AssemblyFolderReference", putRequest.Body);
+        Assert.Contains("/path/to/MyLib.dll", putRequest.Body);
+    }
+
+    [Theory]
+    [InlineData("/path/to/output/", true)]
+    [InlineData("/path/to/MyProject/bin/Debug/net10.0", true)]
+    [InlineData("/path/to/output", true)]
+    [InlineData("/path/to/MyLib.dll", false)]
+    [InlineData("/path/to/Tool.EXE", false)]
+    public void IsFolderPath_GoesByThePath_WhenNothingIsThereYet(string path, bool expected)
+    {
+        // The output folder of a project that has not been built yet is a folder all the same
+        Assert.Equal(expected, PackageReferenceHelper.IsFolderPath(path));
+    }
+
+    [Fact]
+    public async Task AddAssembly_FolderThatDoesNotExistYet_AddsAFolderReference()
+    {
+        var (client, handler) = CreateClient();
+        var scriptId = Guid.NewGuid();
+        handler.Setup(HttpMethod.Get, $"/scripts/{scriptId}", HttpStatusCode.OK,
+            ScriptWithRefs(scriptId));
+        handler.Setup(HttpMethod.Put, $"/scripts/{scriptId}/references", HttpStatusCode.NoContent);
+
+        var result = await UpdateScriptReferencesTool.UpdateScriptReferences(
+            client, scriptId.ToString(), addAssemblies: ["/not/built/yet/bin/Debug/net10.0/"]);
+
+        Assert.Contains("added folder net10.0", result);
+        Assert.Contains("nothing exists at '/not/built/yet/bin/Debug/net10.0/' yet; it was taken to be a folder", result);
+        var putRequest = handler.Requests.First(r => r.Method == HttpMethod.Put);
+        Assert.Contains("AssemblyFolderReference", putRequest.Body);
+        Assert.Contains("\"/not/built/yet/bin/Debug/net10.0\"", putRequest.Body);
+    }
+
+    [Fact]
+    public async Task AddAndRemoveAssembly_TreatAPathWithATrailingSeparatorAsTheSameFolder()
+    {
+        var (client, handler) = CreateClient();
+        var scriptId = Guid.NewGuid();
+        handler.Setup(HttpMethod.Get, $"/scripts/{scriptId}", HttpStatusCode.OK,
+            ScriptWithRefs(scriptId, FolderRef("/path/to/output")));
+        handler.Setup(HttpMethod.Put, $"/scripts/{scriptId}/references", HttpStatusCode.NoContent);
+
+        var added = await UpdateScriptReferencesTool.UpdateScriptReferences(
+            client, scriptId.ToString(), addAssemblies: ["/path/to/output/"]);
+        var removed = await UpdateScriptReferencesTool.UpdateScriptReferences(
+            client, scriptId.ToString(), removeAssemblies: ["/path/to/output/"]);
+
+        Assert.Contains("No changes needed", added);
+        Assert.Contains("removed 1 assembly reference(s)", removed);
     }
 
     [Fact]
@@ -259,5 +386,24 @@ public class UpdateScriptReferencesToolTests
             client, "bad-id", addPackages: [new PackageInput { Id = "X", Version = "1.0" }]);
 
         Assert.Empty(handler.Requests);
+    }
+
+
+    [Fact]
+    public async Task AddAssembly_ThatDoesNotExistAndDoesNotNameAnAssembly_SaysItWasTakenToBeAFolder()
+    {
+        // Most likely a mistyped path to an assembly; what was made of it should not go unsaid
+        var (client, handler) = CreateClient();
+        var scriptId = Guid.NewGuid();
+        handler.Setup(HttpMethod.Get, $"/scripts/{scriptId}", HttpStatusCode.OK,
+            ScriptWithRefs(scriptId));
+        handler.Setup(HttpMethod.Put, $"/scripts/{scriptId}/references", HttpStatusCode.NoContent);
+
+        var result = await UpdateScriptReferencesTool.UpdateScriptReferences(
+            client, scriptId.ToString(), addAssemblies: ["/path/to/MyLib"]);
+
+        Assert.Contains(
+            "added folder MyLib (nothing exists at '/path/to/MyLib' yet; it was taken to be a folder)",
+            result);
     }
 }

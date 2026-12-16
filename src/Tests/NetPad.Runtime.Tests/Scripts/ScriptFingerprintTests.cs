@@ -252,4 +252,45 @@ public class ScriptFingerprintTests
         }
     }
 
+    [Fact]
+    public void ReferencesHash_Changes_WhenWhatAFolderReferenceHoldsChanges()
+    {
+        var directory = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "Lib.dll"), "");
+            var reference = new AssemblyFolderReference(directory);
+
+            var first = Make(code: "x", namespaces: [], references: [reference]);
+            var same = Make(code: "x", namespaces: [], references: [reference]);
+
+            // A build adds an assembly
+            File.WriteAllText(Path.Combine(directory, "Other.dll"), "");
+            var afterAdding = Make(code: "x", namespaces: [], references: [reference]);
+
+            // A build replaces an assembly
+            var libPath = Path.Combine(directory, "Lib.dll");
+            File.SetLastWriteTimeUtc(libPath, File.GetLastWriteTimeUtc(libPath).AddMinutes(1));
+            var afterReplacing = Make(code: "x", namespaces: [], references: [reference]);
+
+            Assert.Equal(first.ReferencesHash, same.ReferencesHash);
+            Assert.NotEqual(first.ReferencesHash, afterAdding.ReferencesHash);
+            Assert.NotEqual(afterAdding.ReferencesHash, afterReplacing.ReferencesHash);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FolderReference_ThatDoesNotExist_CanBeFingerprinted()
+    {
+        var reference = new AssemblyFolderReference(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
+
+        var fingerprint = Make(code: "x", namespaces: [], references: [reference]);
+
+        Assert.NotEmpty(fingerprint.ReferencesHash);
+    }
 }
