@@ -46,8 +46,16 @@ public class DumpContainerHtmlConverter : HtmlConverter
                 serialize: () => htmlSerializer.Serialize(item, item.GetType(), serializationScope)));
         }
 
+        element.AddChild(TextNode.RawText(EndMarker(container.Id)));
+
         return element;
     }
+
+    /// <summary>
+    /// A comment that ends the content of a container's element. It tells where that content ends in
+    /// HTML that is not parsed, whatever the content is, see <see cref="DumpContainerHtmlUpdates"/>.
+    /// </summary>
+    internal static string EndMarker(string containerId) => $"<!--/{CssClass}:{containerId}-->";
 
     public override void WriteHtmlWithinTableRow<T>(TableRow tr, T obj, Type type, SerializationScope serializationScope, HtmlSerializer htmlSerializer)
     {

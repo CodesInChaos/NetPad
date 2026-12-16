@@ -4,6 +4,7 @@ using NetPad.Dtos;
 using NetPad.Events;
 using NetPad.IO;
 using NetPad.Presentation;
+using NetPad.Presentation.Html;
 using NetPad.Scripts;
 using NetPad.Scripts.Events;
 
@@ -100,7 +101,7 @@ public sealed class ScriptOutputCaptureService : IDisposable
 
         lock (context)
         {
-            output = new List<ScriptOutput>(context.Output);
+            output = DumpContainerHtmlUpdates.Fold(context.Output);
             errors = new List<string>(context.Errors);
             finalStatus = statusOverride ?? context.FinalStatus ?? HeadlessRunResult.StatusCompleted;
             durationMs = context.DurationMs;
@@ -181,33 +182,18 @@ public sealed class ScriptOutputCaptureService : IDisposable
 
     private class CaptureContext
     {
-        private int _totalOutputSize;
-        private bool _outputTruncated;
+        private readonly CapturedScriptOutput _captured = new(MaxOutputSize);
 
         public CaptureContext(ScriptEnvironment environment)
         {
             Environment = environment;
             Writer = new ActionOutputWriter<object>((output, _) =>
             {
-                if (_outputTruncated || output is not ScriptOutput so) return;
+                if (output is not ScriptOutput so) return;
 
                 lock (this)
                 {
-                    if (so.Kind == ScriptOutputKind.Error)
-                    {
-                        Errors.Add(so.Body ?? string.Empty);
-                        return;
-                    }
-
-                    _totalOutputSize += so.Body?.Length ?? 0;
-                    if (_totalOutputSize > MaxOutputSize)
-                    {
-                        _outputTruncated = true;
-                        Output.Add(new ScriptOutput(ScriptOutputKind.Result, "[Output truncated: exceeded 100KB limit]"));
-                        return;
-                    }
-
-                    Output.Add(so);
+                    _captured.Add(so);
                 }
             });
         }
@@ -215,8 +201,8 @@ public sealed class ScriptOutputCaptureService : IDisposable
         public ScriptEnvironment Environment { get; }
         public IOutputWriter<object> Writer { get; }
         public DateTime CreatedAt { get; } = DateTime.UtcNow;
-        public List<ScriptOutput> Output { get; } = [];
-        public List<string> Errors { get; } = [];
+        public List<ScriptOutput> Output => _captured.Output;
+        public List<string> Errors => _captured.Errors;
         public string? FinalStatus { get; set; }
         public double DurationMs { get; set; }
         public TaskCompletionSource CompletionSource { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

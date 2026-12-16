@@ -157,7 +157,9 @@ public class DumpContainerTests : IDisposable
         Assert.Contains($"{DumpContainerHtmlConverter.IdAttribute}=\"{container.Id}\"", html);
         Assert.Contains($"{DumpContainerHtmlConverter.VersionAttribute}=\"2\"", html);
         Assert.Contains("style=\"color: &quot;red&quot;\"", html);
-        Assert.Contains("<div class=\"group text\">changed once</div></div>", html);
+        Assert.Contains(
+            $"<div class=\"group text\">changed once</div>{DumpContainerHtmlConverter.EndMarker(container.Id)}</div>",
+            html);
     }
 
     [Fact]
