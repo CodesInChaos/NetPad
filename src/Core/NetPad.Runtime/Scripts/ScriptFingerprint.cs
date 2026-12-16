@@ -199,7 +199,8 @@ public record ScriptFingerprint(
             {
                 PackageReference packageReference => $"{packageReference.PackageId}{packageReference.Version}",
                 AssemblyFileReference assemblyFileReference =>
-                    $"{assemblyFileReference.AssemblyPath}{GetFileLastWriteTicks(assemblyFileReference.AssemblyPath)}",
+                    $"{assemblyFileReference.AssemblyPath}{GetFileLastWriteTicks(assemblyFileReference.AssemblyPath)}"
+                    + GetDependenciesStamp(assemblyFileReference.AssemblyPath),
                 AssemblyImageReference assemblyImageReference =>
                     $"{assemblyImageReference.AssemblyImage.Image.LongLength}{assemblyImageReference.AssemblyImage.AssemblyName.FullName}",
                 _ => throw new NotSupportedException($"{r.GetType().Name} is not supported.")
@@ -214,6 +215,46 @@ public record ScriptFingerprint(
         var sb = new StringBuilder(hash.Length * 2);
         foreach (var b in hash) sb.Append(b.ToString("x2"));
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Stamps what an assembly from a project's output depends on, so that a change to its dependencies counts as
+    /// a change even when the assembly itself comes out the same. That is the <c>.deps.json</c> files that list the
+    /// dependencies, and the assemblies beside it: a build replaces those (the output of another project, say)
+    /// without touching either. Packages elsewhere need no stamp; a package version's files never change.
+    /// An assembly with no <c>.deps.json</c> file has no dependencies to stamp.
+    /// </summary>
+    private static string GetDependenciesStamp(string assemblyPath)
+    {
+        var depsFilePaths = AssemblyFileDependencies.GetCandidateDepsFiles(assemblyPath);
+        if (depsFilePaths.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var directory = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(assemblyPath))!);
+
+            return StampFiles(depsFilePaths.Select(path => new FileInfo(path)))
+                   + StampFiles(directory.EnumerateFiles("*.dll"));
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string StampFiles(IEnumerable<FileInfo> files)
+    {
+        var stamp = new StringBuilder();
+
+        foreach (var file in files.OrderBy(file => file.Name, StringComparer.Ordinal))
+        {
+            stamp.Append('|').Append(file.Name).Append(file.LastWriteTimeUtc.Ticks);
+        }
+
+        return stamp.ToString();
     }
 
     private static long GetFileLastWriteTicks(string path)

@@ -24,22 +24,30 @@ public static class ScriptAssemblyExecutor
     /// </summary>
     /// <param name="scriptAssemblyPath">The path of the compiled script assembly.</param>
     /// <param name="probingPaths">Directories to search for the script's dependencies.</param>
+    /// <param name="dependencyFilePaths">
+    /// Files known to be dependencies of the script. They are used ahead of anything found in
+    /// <paramref name="probingPaths"/>.
+    /// </param>
     /// <exception cref="TargetInvocationException">The script threw; the script's exception is the inner exception.</exception>
     // The caller collects right after this returns, so the context and the script assembly must be out of scope
     // by then. Inlining into the caller would not guarantee that.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Execute(string scriptAssemblyPath, string[] probingPaths)
+    public static void Execute(string scriptAssemblyPath, string[] probingPaths, string[] dependencyFilePaths)
     {
-        using var context = CreateLoadContext(scriptAssemblyPath, probingPaths);
+        using var context = CreateLoadContext(scriptAssemblyPath, probingPaths, dependencyFilePaths);
 
         InvokeEntryPoint(context, scriptAssemblyPath);
     }
 
-    internal static UnloadableAssemblyLoadContext CreateLoadContext(string scriptAssemblyPath, string[] probingPaths)
+    internal static UnloadableAssemblyLoadContext CreateLoadContext(
+        string scriptAssemblyPath,
+        string[] probingPaths,
+        string[] dependencyFilePaths)
     {
         var context = new UnloadableAssemblyLoadContext(scriptAssemblyPath);
 
         context.UseProbing(probingPaths, [IsNotAlreadyLoadedInDefaultContext, IsNewerThanInstalledFramework]);
+        context.UseDependencyFiles(dependencyFilePaths);
 
         return context;
     }

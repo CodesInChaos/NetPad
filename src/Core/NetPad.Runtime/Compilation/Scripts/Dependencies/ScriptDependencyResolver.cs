@@ -24,7 +24,10 @@ public class ScriptDependencyResolver(
 
         // Add script references
         references.AddRange(script.Config.References
-            .Select(x => new ReferenceDependency(x, Dependant.Script, DependencyLoadStrategy.LoadInPlace)));
+            .Select(x => new ReferenceDependency(x, Dependant.Script, DependencyLoadStrategy.LoadInPlace)
+            {
+                IncludeAssemblyFileDependencies = true
+            }));
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -67,7 +70,23 @@ public class ScriptDependencyResolver(
             cancellationToken
         );
 
-        return new(references, code);
+        var dependencies = new ScriptDependencies(references, code);
+
+        foreach (var reference in references)
+        {
+            if (reference.AssemblyFileDependencies is not { } fileDependencies)
+            {
+                continue;
+            }
+
+            dependencies.Warnings.AddRange(fileDependencies.GetWarnings(reference.Reference));
+            dependencies.CompilationHints.AddRange(fileDependencies.GetCompilationHints(
+                reference.Reference,
+                script.Config.TargetFrameworkVersion,
+                script.Config.UseAspNet));
+        }
+
+        return dependencies;
     }
 
     private async Task AddDataConnectionResourcesAsync(

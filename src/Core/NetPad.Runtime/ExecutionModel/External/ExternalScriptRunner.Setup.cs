@@ -36,13 +36,28 @@ public partial class ExternalScriptRunner
         var deployDependencies = await BuildAsync(runOptions);
         if (deployDependencies == null)
         {
+            // Nothing is going to be deployed to the directory, and the caller is not told of it
+            DeleteUnusedDirectory(deploymentDirectory);
             return null;
+        }
+
+        // A deployment made while a reference has files missing must not be reused. Once the files are back,
+        // nothing the cache goes by has changed, so it would go on being used without them.
+        if (deployDependencies.FilesAreMissing && !deploymentDirectory.IsTemporary)
+        {
+            DeleteUnusedDirectory(deploymentDirectory);
+            deploymentDirectory = _deploymentCache.CreateTempDeploymentDirectory();
         }
 
         _ = _appStatusMessagePublisher.PublishTransientAsync(_script.Id, "Preparing...");
         var deploymentInfo = await DeployAsync(deploymentDirectory, deployDependencies);
         deploymentDirectory.SaveDeploymentInfo(deploymentInfo);
         return deploymentDirectory;
+    }
+
+    private static void DeleteUnusedDirectory(DeploymentDirectory deploymentDirectory)
+    {
+        Try.Run(() => Directory.Delete(deploymentDirectory.Path, true));
     }
 
     private async Task<DeployDependencies?> BuildAsync(RunOptions runOptions)
@@ -85,10 +100,19 @@ public partial class ExternalScriptRunner
 
         _ = _appStatusMessagePublisher.PublishTransientAsync(_script.Id, "Resolving dependencies...");
 
+        // An assembly the script references brings along what its .deps.json file says it depends on
+        var fileDependencies = _script.Config.References
+            .Select(reference => (Reference: reference, Dependencies: AssemblyFileDependencies.ResolveFor(reference)!))
+            .Where(x => x.Dependencies != null)
+            .ToArray();
+
+        var warnings = fileDependencies.SelectMany(x => x.Dependencies.GetWarnings(x.Reference)).ToArray();
+
         // Resolve all assembly assets
         var referenceAssets = (
                 await references.GetAssetsAsync(_script.Config.TargetFrameworkVersion, _packageProvider)
             )
+            .Concat(fileDependencies.SelectMany(x => x.Dependencies.Assets))
             .DistinctBy(a => a.Path)
             .ToArray();
 
@@ -135,9 +159,24 @@ public partial class ExternalScriptRunner
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
                 .Select(d => DiagnosticsHelper.ReduceStacktraceLineNumbers(d, parsingResult.UserProgramStartLineNumber));
 
-            await _output.WriteAsync(new ScriptOutput(ScriptOutputKind.Error, "Compilation failed:\n" + errors.JoinToString("\n")));
+            var notices = warnings
+                .Concat(fileDependencies.SelectMany(x => x.Dependencies.GetCompilationHints(
+                    x.Reference,
+                    _script.Config.TargetFrameworkVersion,
+                    _script.Config.UseAspNet)))
+                .ToArray();
+
+            await _output.WriteAsync(new ScriptOutput(
+                ScriptOutputKind.Error,
+                "Compilation failed:\n" + errors.JoinToString("\n") +
+                (notices.Length > 0 ? "\n\n" + notices.JoinToString("\n") : "")));
 
             return null;
+        }
+
+        if (warnings.Length > 0)
+        {
+            await _output.WriteAsync(new ScriptOutput(ScriptOutputKind.Error, warnings.JoinToString("\n")));
         }
 
         // Get non-assembly file assets
@@ -146,12 +185,26 @@ public partial class ExternalScriptRunner
             .Select(a => new FileAssetCopy(a.Path, $"./{Path.GetFileName(a.Path)}"))
             .ToHashSet();
 
+        // A resource assembly goes in a sub-directory named after its culture, which is where .NET looks for it
+        foreach (var satellite in fileDependencies.SelectMany(x => x.Dependencies.SatelliteAssemblies))
+        {
+            fileAssets.Add(new FileAssetCopy(
+                satellite.Path,
+                $"./{satellite.Culture}/{Path.GetFileName(satellite.Path)}"));
+        }
+
+        // A library that sits in the output of an ASP.NET Core app gets some of its packages from the ASP.NET Core
+        // framework instead of from that directory, so it only runs on that framework.
+        var referencesNeedAspNet = fileDependencies.Any(x => x.Dependencies.UsesAspNet);
+
         return new DeployDependencies(
             parsingResult,
             compilationResult.AssemblyBytes,
             images,
             assemblyFilePaths,
-            fileAssets
+            fileAssets,
+            referencesNeedAspNet,
+            fileDependencies.Any(x => x.Dependencies.MissingFiles.Count > 0)
         );
     }
 
@@ -258,6 +311,7 @@ public partial class ExternalScriptRunner
                 throw new Exception("Cannot copy asset to path outside the script start directory");
             }
 
+            Directory.CreateDirectory(Path.GetDirectoryName(copyTo)!);
             File.Copy(asset.CopyFrom.Path, copyTo, true);
         }
 
@@ -270,12 +324,27 @@ public partial class ExternalScriptRunner
     private string GenerateRuntimeConfigFileContents(DeployDependencies deployDependencies)
     {
         var tfm = _script.Config.TargetFrameworkVersion.GetTargetFrameworkMoniker();
+        int majorVersion = _script.Config.TargetFrameworkVersion.GetMajorVersion();
+
         var frameworkName = _script.Config.UseAspNet
             ? DotNetRuntimeVersion.AspNetCoreFrameworkName
             : DotNetRuntimeVersion.NetCoreFrameworkName;
-        int majorVersion = _script.Config.TargetFrameworkVersion.GetMajorVersion();
 
         var runtimeVersion = _dotNetInfo.LocateLatestRuntimeVersion(frameworkName, majorVersion);
+
+        // The script did not ask for ASP.NET Core, but a reference needs it to run. Use it if it is installed.
+        if (!_script.Config.UseAspNet && deployDependencies.ReferencesNeedAspNet)
+        {
+            var aspNetRuntimeVersion = _dotNetInfo.LocateLatestRuntimeVersion(
+                DotNetRuntimeVersion.AspNetCoreFrameworkName,
+                majorVersion);
+
+            if (aspNetRuntimeVersion != null)
+            {
+                frameworkName = DotNetRuntimeVersion.AspNetCoreFrameworkName;
+                runtimeVersion = aspNetRuntimeVersion;
+            }
+        }
 
         if (runtimeVersion == null)
         {
@@ -307,5 +376,7 @@ public partial class ExternalScriptRunner
         byte[] ScriptAssemblyBytes,
         List<AssemblyImage> AssemblyImageDependencies,
         HashSet<string> AssemblyPathDependencies,
-        HashSet<FileAssetCopy> FileAssetsToCopy);
+        HashSet<FileAssetCopy> FileAssetsToCopy,
+        bool ReferencesNeedAspNet,
+        bool FilesAreMissing);
 }

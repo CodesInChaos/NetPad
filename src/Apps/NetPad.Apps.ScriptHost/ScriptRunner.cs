@@ -65,7 +65,10 @@ public class ScriptRunner
                 _scriptHostLoadedAssemblies.Add(file);
             }
 
-            ScriptAssemblyExecutor.Execute(message.ScriptAssemblyPath, message.ProbingPaths);
+            ScriptAssemblyExecutor.Execute(
+                message.ScriptAssemblyPath,
+                message.ProbingPaths,
+                message.DependencyFilePaths);
 
             _ipcGateway.Send(new ScriptRunCompleteMessage(
                 RunResult.Success(Util.Stopwatch.ElapsedMilliseconds),

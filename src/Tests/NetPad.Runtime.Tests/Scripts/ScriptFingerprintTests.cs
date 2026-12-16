@@ -185,4 +185,71 @@ public class ScriptFingerprintTests
         Assert.Equal(a.CalculateHash(), b.CalculateHash());
         Assert.Equal(a.CalculateUuid(), b.CalculateUuid());
     }
+
+    [Fact]
+    public void ReferencesHash_Changes_WhenTheDepsFileOfAnAssemblyReferenceChanges()
+    {
+        var directory = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            var assemblyPath = Path.Combine(directory, "Lib.dll");
+            var depsFilePath = Path.Combine(directory, "App.deps.json");
+            File.WriteAllText(assemblyPath, "");
+            File.WriteAllText(Path.Combine(directory, "App.dll"), "");
+            File.WriteAllText(depsFilePath, "{}");
+
+            var reference = new AssemblyFileReference(assemblyPath);
+            var before = Make(code: "x", namespaces: [], references: [reference]);
+
+            // The app's packages changed, but the library was not rebuilt
+            File.SetLastWriteTimeUtc(depsFilePath, File.GetLastWriteTimeUtc(depsFilePath).AddMinutes(1));
+
+            var after = Make(code: "x", namespaces: [], references: [reference]);
+
+            Assert.NotEqual(before.ReferencesHash, after.ReferencesHash);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void ReferencesHash_Changes_WhenAnAssemblyBesideAReferenceWithADepsFileChanges(
+        bool hasDepsFile,
+        bool expectChange)
+    {
+        var directory = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+        try
+        {
+            var assemblyPath = Path.Combine(directory, "App.dll");
+            var dependencyPath = Path.Combine(directory, "Lib.dll");
+            File.WriteAllText(assemblyPath, "");
+            File.WriteAllText(dependencyPath, "");
+
+            if (hasDepsFile)
+            {
+                File.WriteAllText(Path.Combine(directory, "App.deps.json"), "{}");
+            }
+
+            var reference = new AssemblyFileReference(assemblyPath);
+            var before = Make(code: "x", namespaces: [], references: [reference]);
+
+            // A project the app uses was rebuilt. That replaces its assembly, and nothing else.
+            File.SetLastWriteTimeUtc(dependencyPath, File.GetLastWriteTimeUtc(dependencyPath).AddMinutes(1));
+
+            var after = Make(code: "x", namespaces: [], references: [reference]);
+
+            Assert.Equal(expectChange, before.ReferencesHash != after.ReferencesHash);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
 }

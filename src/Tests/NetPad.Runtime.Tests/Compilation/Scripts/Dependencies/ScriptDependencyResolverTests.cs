@@ -12,8 +12,15 @@ using NetPad.Scripts;
 
 namespace NetPad.Runtime.Tests.Compilation.Scripts.Dependencies;
 
-public class ScriptDependencyResolverTests
+public sealed class ScriptDependencyResolverTests : IDisposable
 {
+    private readonly string _output = Directory.CreateTempSubdirectory("NetPad_Tests_").FullName;
+
+    public void Dispose()
+    {
+        Directory.Delete(_output, recursive: true);
+    }
+
     private static Script CreateScript(
         DotNetFrameworkVersion frameworkVersion = DotNetFrameworkVersion.DotNet9,
         DataConnection? dataConnection = null,
@@ -312,5 +319,79 @@ public class ScriptDependencyResolverTests
             It.IsAny<DotNetFrameworkVersion>(),
             null,
             It.IsAny<CancellationToken>()));
+    }
+
+    [Fact]
+    public async Task ScriptAssemblyReference_BringsTheFilesItsDepsFileLists()
+    {
+        var assemblyRef = new AssemblyFileReference(ProjectOutputTestHelper.WriteAppOutput(_output));
+        var script = CreateScript(references: assemblyRef);
+
+        var deps = await CreateResolver().GetDependenciesAsync(script, null, CancellationToken.None);
+
+        var scriptRef = Assert.Single(deps.References, r => r.Reference == assemblyRef);
+        Assert.Equal(
+            [Path.Combine(_output, "App.dll"), Path.Combine(_output, "Dep.dll")],
+            scriptRef.Assets.Select(a => a.Path).Order());
+        Assert.Empty(deps.Warnings);
+        Assert.Empty(deps.CompilationHints);
+    }
+
+    [Fact]
+    public async Task ScriptAssemblyReference_WarnsAboutFilesItsDepsFileListsThatAreMissing()
+    {
+        var appPath = ProjectOutputTestHelper.WriteAppOutput(_output, withPackageFile: false);
+        var script = CreateScript(references: new AssemblyFileReference(appPath));
+
+        var deps = await CreateResolver().GetDependenciesAsync(script, null, CancellationToken.None);
+
+        var warning = Assert.Single(deps.Warnings);
+        Assert.Contains("'App.dll'", warning);
+        Assert.Contains("Dep.dll (NetPad.Tests.NoSuchPackage 1.2.3)", warning);
+        Assert.Contains("App.deps.json", warning);
+    }
+
+    [Fact]
+    public async Task ScriptAssemblyReference_HintsWhenItWasBuiltForANewerDotNetThanTheScriptTargets()
+    {
+        var appPath = ProjectOutputTestHelper.WriteAppOutput(_output, targetFramework: ".NETCoreApp,Version=v10.0");
+        var script = CreateScript(DotNetFrameworkVersion.DotNet9, references: new AssemblyFileReference(appPath));
+
+        var deps = await CreateResolver().GetDependenciesAsync(script, null, CancellationToken.None);
+
+        var hint = Assert.Single(deps.CompilationHints);
+        Assert.Contains("built for .NET 10", hint);
+        Assert.Contains("targets .NET 9", hint);
+        Assert.Empty(deps.Warnings);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ScriptAssemblyReference_HintsWhenItComesFromAnAspNetAppAndTheScriptDoesNotReferenceAspNet(
+        bool scriptUsesAspNet,
+        bool expectHint)
+    {
+        var appPath = ProjectOutputTestHelper.WriteAppOutput(_output, runtimeFramework: "Microsoft.AspNetCore.App");
+        var script = CreateScript(references: new AssemblyFileReference(appPath));
+        script.Config.SetUseAspNet(scriptUsesAspNet);
+
+        var deps = await CreateResolver().GetDependenciesAsync(script, null, CancellationToken.None);
+
+        Assert.Equal(expectHint, deps.CompilationHints.Any(h => h.Contains("Reference ASP.NET")));
+    }
+
+    [Fact]
+    public async Task BuiltInAssemblies_DoNotBringWhatTheDepsFileBesideThemLists()
+    {
+        // The directory NetPad's own assemblies sit in has a deps file that lists them and all their packages.
+        // Those are not for scripts.
+        var deps = await CreateResolver().GetDependenciesAsync(CreateScript(), null, CancellationToken.None);
+
+        Assert.All(deps.References, r =>
+        {
+            Assert.Null(r.AssemblyFileDependencies);
+            Assert.Single(r.Assets);
+        });
     }
 }

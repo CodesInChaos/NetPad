@@ -161,7 +161,7 @@ public class ScriptAssemblyUnloadTests : IDisposable
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference RunInLoadContext(string path)
     {
-        using var context = ScriptAssemblyExecutor.CreateLoadContext(path, []);
+        using var context = ScriptAssemblyExecutor.CreateLoadContext(path, [], []);
 
         ScriptAssemblyExecutor.InvokeEntryPoint(context, path);
 

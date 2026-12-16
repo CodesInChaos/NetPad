@@ -78,7 +78,8 @@ public class ScriptHostProcessManager(
         DirectoryPath scriptHostDepsDir,
         DirectoryPath scriptDir,
         FilePath scriptAssemblyPath,
-        string[] probingPaths)
+        string[] probingPaths,
+        string[] dependencyFilePaths)
     {
         EnsureScriptHostStarted();
 
@@ -91,7 +92,8 @@ public class ScriptHostProcessManager(
             scriptHostDepsDir.Path,
             scriptDir.Path,
             scriptAssemblyPath.Path,
-            probingPaths
+            probingPaths,
+            dependencyFilePaths
         );
 
         Send(message);

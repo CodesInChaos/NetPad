@@ -96,6 +96,21 @@ public sealed class AssemblyInfoReader : IDisposable
     }
 
     /// <summary>
+    /// Gets the simple names of the assemblies this assembly references.
+    /// </summary>
+    public string[] GetReferencedAssemblyNames()
+    {
+        if (_metadataReader == null)
+        {
+            return [];
+        }
+
+        return _metadataReader.AssemblyReferences
+            .Select(handle => _metadataReader.GetString(_metadataReader.GetAssemblyReference(handle).Name))
+            .ToArray();
+    }
+
+    /// <summary>
     /// Gets namespaces of exported types in assembly.
     /// </summary>
     public HashSet<string> GetNamespaces()

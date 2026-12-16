@@ -229,7 +229,8 @@ public partial class ClientServerScriptRunner : IScriptRunner
                     _workingDirectory.SharedDependenciesDirectory,
                     setup.ScriptDir,
                     setup.ScriptAssemblyFilePath,
-                    setup.InPlaceDependencyDirectories);
+                    setup.InPlaceDependencyDirectories,
+                    setup.InPlaceDependencyFiles);
 
                 var result = await run.Task;
                 _logger.LogDebug("Script run completed. Run result: {Result}", result);
