@@ -213,17 +213,9 @@ export class ResultControls extends WithDisposables {
             return;
         }
 
-        let selector = "";
-
-        for (let iLevel = level; iLevel > 0; iLevel--) {
-            selector += (!selector ? "" : ", ") + ".group > table";
-
-            for (let iLevel2 = 1; iLevel2 < iLevel; iLevel2++) {
-                selector += " > tbody > tr > td > table";
-            }
-        }
-
-        this.resultsElement.querySelectorAll(selector).forEach(v => this.expand(v as HTMLTableElement));
+        this.querySelectorAll("table")
+            .filter(table => ResultControls.levelOf(table, this.resultsElement) <= level)
+            .forEach(table => this.expand(table as HTMLTableElement));
     }
 
     public collapseAll(level?: number, root?: Element | DocumentFragment) {
@@ -237,13 +229,26 @@ export class ResultControls extends WithDisposables {
             return;
         }
 
-        let selector = ".group > table";
-        for (let iLevel = 1; iLevel <= level; iLevel++) {
-            selector += " > tbody > tr > td > table";
+        Array.from(root.querySelectorAll("table"))
+            .filter(table => ResultControls.levelOf(table, root) > level)
+            .forEach(table => this.collapse(table as HTMLTableElement));
+    }
+
+    /**
+     * Gets how deep a table is nested in the tables of `root`: 1 for a table that is in no other
+     * table. Whatever else is between a table and the table it is in does not count, so a table is
+     * at the same level whether or not it is the content of a script's `DumpContainer`.
+     */
+    private static levelOf(table: Element, root: Element | DocumentFragment): number {
+        let level = 1;
+
+        for (let outer = table.parentElement?.closest("table");
+             outer && root.contains(outer);
+             outer = outer.parentElement?.closest("table")) {
+            level++;
         }
 
-        selector += `, ${selector} table`;
-        root.querySelectorAll(selector).forEach(v => this.collapse(v as HTMLTableElement));
+        return level;
     }
 
     private querySelectorAll(selectors: string) {

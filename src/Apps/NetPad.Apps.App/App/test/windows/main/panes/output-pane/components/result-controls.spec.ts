@@ -11,6 +11,15 @@ const titledScalar = `<div class="group titled text"><h6 class="title">Answer</h
 const titledNested = `<div class="group titled"><h6 class="title">Nested</h6>${tableHtml("Team",
     `<tr><th>Lead</th><td>${tableHtml("Lead", `<tr><th>Tags</th><td>${tableHtml("Tag[]", "<tr><td>k</td></tr>")}</td></tr>`)}</td></tr>`)}</div>`;
 
+// A table whose cell shows a script's DumpContainer, which has a table with a table in it as its content
+const containerContent = `<div class="group">${tableHtml("Job", `<tr><th>Steps</th><td>${tableHtml("Step[]", "<tr><td>s</td></tr>")}</td></tr>`)}</div>`;
+const nestedInContainer = `<div class="group">${tableHtml("Batch",
+    `<tr><th>Job</th><td><div class="script-dump-container" data-container-id="a" data-container-version="0">${containerContent}</div></td></tr>`)}</div>`;
+
+// A container that was dumped on its own, with a table as its content
+const containerOnItsOwn = `<div class="group"><div class="script-dump-container" data-container-id="b" data-container-version="0">`
+    + `<div class="group">${tableHtml("Person[]", "<tr><td>Ada</td></tr>")}</div></div></div>`;
+
 describe("ResultControls", () => {
     let root: HTMLElement;
     let controls: ResultControls;
@@ -240,6 +249,44 @@ describe("ResultControls", () => {
             expect(collapsed()).toEqual(expected);
             expect(group.classList.contains("collapsed")).toBe(false);
             expect(pointsDown(caretsIn(title(group))[0])).toBe(true);
+        });
+    });
+    describe("collapse and expand to a level with a script's DumpContainer", () => {
+        const collapsed = () => Array.from(root.querySelectorAll("table"), t => t.classList.contains("collapsed"));
+
+        test.each([
+            [1, [false, true, true]],
+            [2, [false, false, true]],
+        ])("collapse to level %d counts a table in a container at the level it is nested at", (level, expected) => {
+            render(nestedInContainer);
+
+            controls.collapseAll(level);
+
+            expect(collapsed()).toEqual(expected);
+        });
+
+        test.each([
+            [1, [false, true, true]],
+            [2, [false, false, true]],
+            [3, [false, false, false]],
+        ])("expand to level %d counts a table in a container at the level it is nested at", (level, expected) => {
+            render(nestedInContainer);
+            controls.collapseAll();
+
+            controls.expandAll(level);
+
+            expect(collapsed()).toEqual(expected);
+        });
+
+        test("the table of a container that was dumped on its own is at the first level", () => {
+            render(containerOnItsOwn);
+
+            controls.collapseAll(1);
+            expect(collapsed()).toEqual([false]);
+
+            controls.collapseAll();
+            controls.expandAll(1);
+            expect(collapsed()).toEqual([false]);
         });
     });
 });

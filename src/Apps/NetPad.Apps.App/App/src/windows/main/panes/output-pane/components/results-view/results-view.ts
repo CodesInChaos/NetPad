@@ -6,6 +6,7 @@ import {ExcelService, IExcelExportOptions} from "../excel-export/excel-service";
 import {HtmlExportService} from "../html-export/html-export-service";
 import {DialogUtil} from "@application/dialogs/dialog-util";
 import {OutputViewBase} from "../output-view-base";
+import {ScriptContainers} from "../script-containers";
 
 export class ResultsView extends OutputViewBase {
     private txtUserInput: HTMLInputElement;
@@ -50,7 +51,7 @@ export class ResultsView extends OutputViewBase {
 
         const dumpContainer = this.model.resultsDumpContainer;
 
-        const groups = Array.from(dumpContainer.element.querySelectorAll(".group"));
+        const groups = ScriptContainers.outputGroupsIn(dumpContainer.element);
 
         if (!groups.length) {
             const message = "There is no output to export.";
@@ -71,7 +72,8 @@ export class ResultsView extends OutputViewBase {
         const exportOptions = result.value as IExcelExportOptions;
 
         const elementsToExport: Element[] = [];
-        for (const group of Array.from(dumpContainer.element.querySelectorAll(".group"))) {
+        // The output may have changed while the dialog was open.
+        for (const group of ScriptContainers.outputGroupsIn(dumpContainer.element)) {
             const table = group.querySelector(":scope > table");
             if (table) {
                 elementsToExport.push(table);

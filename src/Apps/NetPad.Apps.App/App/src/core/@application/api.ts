@@ -5802,6 +5802,10 @@ export class ScriptOutput implements IScriptOutput {
     format!: ScriptOutputFormat;
     /** Milliseconds between the start of user code and the moment this output was emitted. */
     elapsedMs?: number | undefined;
+    /** If set, this output changes a DumpContainer that was dumped earlier, and
+Body is the content to put in it. Such an output is not part of the ordered
+sequence of outputs, so its Order is 0. */
+    containerUpdate?: ScriptOutputContainerUpdate | undefined;
 
     constructor(data?: IScriptOutput) {
         if (data) {
@@ -5819,6 +5823,7 @@ export class ScriptOutput implements IScriptOutput {
             this.body = _data["body"];
             this.format = _data["format"];
             this.elapsedMs = _data["elapsedMs"];
+            this.containerUpdate = _data["containerUpdate"] ? ScriptOutputContainerUpdate.fromJS(_data["containerUpdate"]) : <any>undefined;
         }
     }
 
@@ -5836,6 +5841,7 @@ export class ScriptOutput implements IScriptOutput {
         data["body"] = this.body;
         data["format"] = this.format;
         data["elapsedMs"] = this.elapsedMs;
+        data["containerUpdate"] = this.containerUpdate ? this.containerUpdate.toJSON() : <any>undefined;
         return data;
     }
 
@@ -5859,11 +5865,85 @@ export interface IScriptOutput {
     format: ScriptOutputFormat;
     /** Milliseconds between the start of user code and the moment this output was emitted. */
     elapsedMs?: number | undefined;
+    /** If set, this output changes a DumpContainer that was dumped earlier, and
+Body is the content to put in it. Such an output is not part of the ordered
+sequence of outputs, so its Order is 0. */
+    containerUpdate?: ScriptOutputContainerUpdate | undefined;
 }
 
 export type ScriptOutputKind = "Result" | "Sql" | "Error";
 
 export type ScriptOutputFormat = "Text" | "Html" | "Json";
+
+/** Describes which DumpContainer an output changes, and how. */
+export class ScriptOutputContainerUpdate implements IScriptOutputContainerUpdate {
+    /** The ID of the container, as written to the output when it was dumped. */
+    containerId!: string;
+    /** The version of the container after this update. An update with a version that is not higher than
+the one already shown is out of date. */
+    version!: number;
+    /** How the update changes what the container shows. */
+    mode!: DumpContainerUpdateMode;
+    /** The CSS declarations of the container after this update. */
+    style?: string | undefined;
+
+    constructor(data?: IScriptOutputContainerUpdate) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (<any>this)[property] = (<any>data)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.containerId = _data["containerId"];
+            this.version = _data["version"];
+            this.mode = _data["mode"];
+            this.style = _data["style"];
+        }
+    }
+
+    static fromJS(data: any): ScriptOutputContainerUpdate {
+        data = typeof data === 'object' ? data : {};
+        let result = new ScriptOutputContainerUpdate();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["containerId"] = this.containerId;
+        data["version"] = this.version;
+        data["mode"] = this.mode;
+        data["style"] = this.style;
+        return data;
+    }
+
+    clone(): ScriptOutputContainerUpdate {
+        const json = this.toJSON();
+        let result = new ScriptOutputContainerUpdate();
+        result.init(json);
+        return result;
+    }
+}
+
+/** Describes which DumpContainer an output changes, and how. */
+export interface IScriptOutputContainerUpdate {
+    /** The ID of the container, as written to the output when it was dumped. */
+    containerId: string;
+    /** The version of the container after this update. An update with a version that is not higher than
+the one already shown is out of date. */
+    version: number;
+    /** How the update changes what the container shows. */
+    mode: DumpContainerUpdateMode;
+    /** The CSS declarations of the container after this update. */
+    style?: string | undefined;
+}
+
+/** How an update changes what a DumpContainer shows. */
+export type DumpContainerUpdateMode = "Replace" | "Append" | "Style";
 
 export class HeadlessRunRequest implements IHeadlessRunRequest {
     code!: string;
@@ -9197,7 +9277,7 @@ export interface IDataConnectionResourcesUpdateFailedEvent {
     error?: string | undefined;
 }
 
-/** Published when a data connection's cached resources are out of date and were removed. They are generated again the next time something uses the connection. */
+/** Published when a data connection's cached resources are out of date and were removed. */
 export class DataConnectionResourcesInvalidatedEvent implements IDataConnectionResourcesInvalidatedEvent {
     dataConnectionId!: string;
 
@@ -9237,7 +9317,7 @@ export class DataConnectionResourcesInvalidatedEvent implements IDataConnectionR
     }
 }
 
-/** Published when a data connection's cached resources are out of date and were removed. They are generated again the next time something uses the connection. */
+/** Published when a data connection's cached resources are out of date and were removed. */
 export interface IDataConnectionResourcesInvalidatedEvent {
     dataConnectionId: string;
 }

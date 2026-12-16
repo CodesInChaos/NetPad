@@ -6,4 +6,5 @@ public interface IClientServerProcessOutputWriter
 {
     Task WriteResultAsync(object? output, DumpOptions? options = null);
     Task WriteSqlAsync(object? output, DumpOptions? options = null);
+    Task WriteContainerUpdateAsync(DumpContainerUpdate update);
 }
