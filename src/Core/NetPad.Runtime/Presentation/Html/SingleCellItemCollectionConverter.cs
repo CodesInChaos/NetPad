@@ -32,24 +32,19 @@ public abstract class SingleCellItemCollectionConverter<TItem> : CollectionHtmlC
 
         var table = new Table();
 
-        var enumerationResult = Enumerate.Max(enumerable, htmlSerializer.SerializerOptions.MaxCollectionSerializeLength, (item, _) =>
-        {
-            var tr = table.Body.AddAndGetRow();
-
-            htmlSerializer.SerializeWithinTableRow(tr, item, item?.GetType() ?? typeof(TItem), serializationScope);
-
-            if (!tr.Children.Any()) table.Body.RemoveChild(tr);
-        });
-
-        string headerRowText = GetHeaderRowText(enumerable, type);
-
-        table.Head
-            .AddAndGetHeading(headerRowText)
-            .AddItemCount(htmlSerializer, enumerationResult.ItemsProcessed, "items", enumerationResult.CollectionLengthExceedsMax);
+        var infoHeader = table.Head.AddAndGetHeading(GetHeaderRowText(enumerable, type));
 
         table.Head.ChildElements.Single()
             .AddClass(htmlSerializer.SerializerOptions.CssClasses.TableInfoHeader)
             .SetTitle(TypeNames.GetReadableName(type, withNamespace: true));
+
+        var enumerationResult = AddRows(
+            table,
+            infoHeader,
+            enumerable,
+            item => item?.GetType() ?? typeof(TItem),
+            serializationScope,
+            htmlSerializer);
 
         return (table, enumerationResult.ItemsProcessed);
     }

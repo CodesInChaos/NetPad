@@ -469,7 +469,7 @@ public class DumpContainerTests : IDisposable
         {
             written.Add(str);
             return Task.CompletedTask;
-        });
+        }, incrementalOutput: false);
         var container = new DumpContainer();
 
         await writer.WriteResultAsync("takes order 1");
@@ -500,7 +500,7 @@ public class DumpContainerTests : IDisposable
         {
             written = str;
             return Task.CompletedTask;
-        });
+        }, incrementalOutput: false);
 
         await writer.WriteContainerUpdateAsync(new DumpContainerUpdate(
             new DumpContainer("content"), 1, DumpContainerUpdateMode.Style, [], "color: red"));

@@ -274,11 +274,34 @@ public static class HtmlExtensions
         string noun,
         bool truncated) where TElement : Element
     {
-        header.AddAndGetElement("span")
-            .AddClass(serializer.SerializerOptions.CssClasses.ItemCount)
-            .AddEscapedText($"{(truncated ? "First " : string.Empty)}{count} {noun}");
+        header.AddAndGetItemCount(serializer, count, noun, truncated);
 
         return header;
+    }
+
+    /// <summary>
+    /// Adds the number of items a table is showing to its info header and returns the text of the count,
+    /// so that it can be changed as the table gains rows.
+    /// </summary>
+    internal static TextNode AddAndGetItemCount(
+        this Element header,
+        HtmlSerializer serializer,
+        int count,
+        string noun,
+        bool truncated)
+    {
+        var text = TextNode.EscapedText(ItemCountText(count, noun, truncated));
+
+        header.AddAndGetElement("span")
+            .AddClass(serializer.SerializerOptions.CssClasses.ItemCount)
+            .AddChild(text);
+
+        return text;
+    }
+
+    internal static string ItemCountText(int count, string noun, bool truncated)
+    {
+        return $"{(truncated ? "First " : string.Empty)}{count} {noun}";
     }
 
     private static bool IsNegative<T>(T value)

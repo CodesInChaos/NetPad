@@ -3,6 +3,16 @@ import {ResizableTable} from "@application/tables/resizable-table";
 import {IconName, createIconElement} from "@application/ui/np-icon/icons";
 
 export class ResultControls extends WithDisposables {
+    /**
+     * Marks the table of a dump that is still arriving in parts, and holds the id of the dump. The first
+     * part of such a dump arrives with it.
+     */
+    public static readonly dumpIdAttribute = "data-dump-id";
+
+    // What is known about the columns of tables that gained rows after they were bound, so that only
+    // the new rows have to be read. See classifyValues().
+    private numericColumns = new WeakMap<HTMLTableElement, Map<number, boolean>>();
+
     constructor(private readonly resultsElement: HTMLElement) {
         super();
     }
@@ -63,36 +73,73 @@ export class ResultControls extends WithDisposables {
         }
 
         for (const group of Array.from(content.querySelectorAll(".group[data-destruct]:not([data-destruct=''])"))) {
-            const val = group.getAttribute("data-destruct");
-            if (!val) {
+            // A dump that is still arriving in parts is removed only after it has ended.
+            if (group.querySelector(`:scope > table[${ResultControls.dumpIdAttribute}]`)) {
                 continue;
             }
 
-            const milliseconds = Number(val);
-            if (isNaN(milliseconds)) {
-                continue;
-            }
-
-            setTimeout(() => group.remove(), milliseconds);
+            this.removeWhenDue(group);
         }
+    }
+
+    /**
+     * Removes a group once the time its `data-destruct` attribute gives has passed, counted from now.
+     * Does nothing if the group has no such attribute.
+     */
+    public removeWhenDue(group: Element) {
+        const val = group.getAttribute("data-destruct");
+        if (!val) {
+            return;
+        }
+
+        const milliseconds = Number(val);
+        if (isNaN(milliseconds)) {
+            return;
+        }
+
+        setTimeout(() => group.remove(), milliseconds);
+    }
+
+    /**
+     * Brings a table up to date after rows were added to it. The rows must already be bound.
+     */
+    public rowsAdded(table: HTMLTableElement, rows: Element[]) {
+        const numericColumns = this.numericColumns.get(table);
+
+        // The first time, the whole table is read to learn its columns. After that only the new rows are.
+        this.numericColumns.set(table, numericColumns
+            ? this.classifyValues(table, rows, numericColumns)
+            : this.classifyValues(table));
     }
 
     /**
      * Decides which columns of a table hold nothing but numbers, and marks every cell in them so
      * they can align right.
+     * @param table The table to classify.
+     * @param rows The rows to read. All rows of the table, unless given.
+     * @param numericColumns What was learned from the rows that were read before, by column index:
+     * whether every value in the column is a number. A column that held no value yet is not in it.
+     * @returns The numeric columns, brought up to date with the rows read.
      */
-    private classifyValues(table: HTMLTableElement) {
-        if (table.tBodies.length === 0) return;
+    private classifyValues(
+        table: HTMLTableElement,
+        rows?: Element[],
+        numericColumns = new Map<number, boolean>()
+    ): Map<number, boolean> {
+        if (table.tBodies.length === 0) return numericColumns;
 
-        const isCollection = !!table.querySelector(":scope > thead > tr.table-data-header");
+        // The rows of every body of this table; a table of raw HTML can have more than one.
+        const allRows = () => Array.from(table.rows).filter(row => row.parentElement?.tagName === "TBODY") as Element[];
+        rows ??= allRows();
+
+        const header = table.querySelector(":scope > thead > tr.table-data-header");
+        const isCollection = !!header;
         if (isCollection) {
             table.classList.add("columnar");
         }
 
         // A column is numeric only if every value in it is.
-        const numericColumns = new Map<number, boolean>();
-
-        for (const row of Array.from(table.querySelectorAll(":scope > tbody > tr"))) {
+        for (const row of rows) {
             const cells = Array.from(row.children) as HTMLTableCellElement[];
 
             for (let index = 0; index < cells.length; index++) {
@@ -112,18 +159,22 @@ export class ResultControls extends WithDisposables {
             }
         }
 
-        if (!isCollection) return;
+        if (!isCollection) return numericColumns;
 
         for (const [index, numeric] of numericColumns) {
-            if (!numeric) continue;
+            const headerCell = header.children[index];
+            const wasNumeric = headerCell?.classList.contains("numeric-column") ?? false;
+            if (!wasNumeric && !numeric) continue;
 
-            for (const row of Array.from(table.querySelectorAll(":scope > tbody > tr"))) {
-                row.children[index]?.classList.add("numeric-column");
+            // A column that stays numeric only needs its new cells marked.
+            for (const row of wasNumeric === numeric ? rows : allRows()) {
+                row.children[index]?.classList.toggle("numeric-column", numeric);
             }
 
-            table.querySelector(":scope > thead > tr.table-data-header")
-                ?.children[index]?.classList.add("numeric-column");
+            headerCell?.classList.toggle("numeric-column", numeric);
         }
+
+        return numericColumns;
     }
 
     private static containsNullOrIsEmpty(cell: HTMLTableCellElement): boolean {

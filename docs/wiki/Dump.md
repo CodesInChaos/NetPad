@@ -143,6 +143,28 @@ is dumped on its own prints its content, and each update is printed as new outpu
 object shows the content it had when the object was dumped; its updates are printed as new output only when
 the output format is HTML.
 
+## Slow Sequences
+
+When you dump a sequence that takes a while to produce its items, its rows are added to the output as the items are
+read, so you don't have to wait for the sequence to end to see them. The item count grows along with the rows and is
+followed by `…` until the sequence ends.
+
+```csharp
+Counter().Dump();
+
+static IEnumerable<int> Counter()
+{
+    for (int i = 0; i < 100; i++)
+    {
+        yield return i;
+        Thread.Sleep(100);
+    }
+}
+```
+
+`Dump()` still returns only once the whole sequence has been read. Anything dumped while it is being read, like output
+from within the sequence itself, is shown below it.
+
 ## Media Files
 
 To dump media files, use the built-in `Image`, `Audio` and `Video` types from the `NetPad.Media` namespace.
