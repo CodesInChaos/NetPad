@@ -600,12 +600,16 @@ public class AppOmniSharpServer(
 
             if (!ev.Added.Any() && !ev.Removed.Any()) return;
 
-            await Project.AddReferencesAsync(ev.Added);
+            await SyncScriptReferencesAsync(afterRun: false);
+        });
 
-            await Project.RemoveReferencesAsync(ev.Removed);
+        // What a reference to an assembly file comes to follows the project it comes from: a rebuild can add
+        // and remove assemblies. A run takes that in, so the editor should too.
+        Subscribe<ScriptRanEvent>(async ev =>
+        {
+            if (ev.ScriptEnvironment.Script.Id != environment.Script.Id) return;
 
-            await NotifyOmniSharpServerProjectFileChangedAsync();
-            await eventBus.PublishAsync(new OmniSharpAsyncBufferUpdateCompletedEvent(environment.Script.Id));
+            await SyncScriptReferencesAsync(afterRun: true);
         });
 
         Subscribe<DataConnectionResourcesUpdatedEvent>(ev =>
@@ -662,6 +666,41 @@ public class AppOmniSharpServer(
                 _logger.LogError(ex, "Failed to update OmniSharp data connection buffers {Reason}", reason);
             }
         }, ct);
+    }
+
+    /// <summary>
+    /// Brings the project's references in line with the script's and tells OmniSharp if the project changed.
+    /// </summary>
+    /// <param name="afterRun">
+    /// Whether this is after a run, where the script's references are the same as before and only the assembly
+    /// files they come to may have changed. Nothing else is touched then, and OmniSharp is only told when
+    /// something did change, so that a run that changes nothing costs the editor nothing.
+    /// </param>
+    private async Task SyncScriptReferencesAsync(bool afterRun)
+    {
+        bool changed;
+
+        try
+        {
+            changed = await Project.SyncScriptReferencesAsync(assemblyFilesOnly: afterRun);
+        }
+        catch
+        {
+            // A sync that failed part of the way through may still have changed the project
+            await NotifyScriptReferencesChangedAsync();
+            throw;
+        }
+
+        if (changed || !afterRun)
+        {
+            await NotifyScriptReferencesChangedAsync();
+        }
+    }
+
+    private async Task NotifyScriptReferencesChangedAsync()
+    {
+        await NotifyOmniSharpServerProjectFileChangedAsync();
+        await eventBus.PublishAsync(new OmniSharpAsyncBufferUpdateCompletedEvent(environment.Script.Id));
     }
 
     private void Subscribe<TEvent>(Func<TEvent, Task> handler) where TEvent : class, IEvent
