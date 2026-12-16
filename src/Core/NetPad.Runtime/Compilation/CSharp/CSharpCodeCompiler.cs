@@ -63,10 +63,7 @@ public class CSharpCodeCompiler(IDotNetInfo dotNetInfo, ICodeAnalysisService cod
             input.UseAspNet);
 
         // Add assemblies coming from input
-        foreach (var assemblyReferenceLocation in input.AssemblyFileReferences)
-        {
-            assemblyLocations.Add(assemblyReferenceLocation);
-        }
+        AddInputAssemblies(assemblyLocations, input.AssemblyFileReferences);
 
         // Add a reference to the NetPad runtime
         assemblyLocations.Add(typeof(INetPadRuntimeLibMarker).Assembly.Location);
@@ -97,6 +94,50 @@ public class CSharpCodeCompiler(IDotNetInfo dotNetInfo, ICodeAnalysisService cod
 
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var sourceGenCompilation, out _);
         return (CSharpCompilation)sourceGenCompilation;
+    }
+
+    /// <summary>
+    /// Adds the input's assemblies to the framework's. When the input has an assembly that the framework also has,
+    /// only one of the two is kept: the one with the higher version, or the framework's when they are the same.
+    /// Referencing both would make every type they define ambiguous (CS0433). A project's packages often include
+    /// such an assembly, for example a Microsoft.Extensions.* assembly that ASP.NET Core also has.
+    /// </summary>
+    internal static void AddInputAssemblies(HashSet<string> frameworkLocations, IEnumerable<string> inputLocations)
+    {
+        var frameworkLocationsByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var frameworkLocation in frameworkLocations)
+        {
+            frameworkLocationsByName.TryAdd(Path.GetFileNameWithoutExtension(frameworkLocation), frameworkLocation);
+        }
+
+        foreach (var inputLocation in inputLocations)
+        {
+            // A framework assembly's file is named after the assembly, so most input assemblies can be told
+            // apart from the framework's without opening any file.
+            if (!frameworkLocations.Contains(inputLocation)
+                && frameworkLocationsByName.TryGetValue(
+                    Path.GetFileNameWithoutExtension(inputLocation),
+                    out var frameworkLocation)
+                && frameworkLocations.Contains(frameworkLocation))
+            {
+                var inputName = Try.Run(() => AssemblyName.GetAssemblyName(inputLocation));
+                var frameworkName = Try.Run(() => AssemblyName.GetAssemblyName(frameworkLocation));
+
+                if (inputName != null
+                    && frameworkName != null
+                    && string.Equals(inputName.Name, frameworkName.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (inputName.Version <= frameworkName.Version)
+                    {
+                        continue;
+                    }
+
+                    frameworkLocations.Remove(frameworkLocation);
+                }
+            }
+
+            frameworkLocations.Add(inputLocation);
+        }
     }
 
     private static PortableExecutableReference[] BuildMetadataReferences(
