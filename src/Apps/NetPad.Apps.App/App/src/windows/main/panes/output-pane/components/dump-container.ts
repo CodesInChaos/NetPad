@@ -20,6 +20,15 @@ export class DumpContainer implements IDisposable {
     // they are not in the correct order and should wait to be rendered until previously emitted
     // messages arrive.
     private earlyMessagesOutputQueue: ScriptOutput[] = [];
+
+    // The tables of dumps that arrive in parts and have not ended, by the id of the dump.
+    private dumpsInParts = new Map<string, HTMLTableElement>();
+
+    // Parts that arrived before the first part of their dump was rendered, by the id of the dump.
+    private earlyParts = new Map<string, ScriptOutput[]>();
+
+    // Whether the run that the output belongs to has ended. Output of a run can still arrive after it.
+    private runEnded = false;
     private scrollTop = 0;
     private disposables = new DisposableCollection();
 
@@ -61,6 +70,12 @@ export class DumpContainer implements IDisposable {
     }
 
     public appendOutput(output: ScriptOutput) {
+        // Parts after the first add rows to a dump that is already showing, they are not outputs of their own.
+        if (output.part && output.part.index > 0) {
+            this.appendPart(output);
+            return;
+        }
+
         // If output does not have an order
         if (!output.order || output.order <= 0) {
             this.appendHtml(output.body, output.elapsedMs);
@@ -93,12 +108,122 @@ export class DumpContainer implements IDisposable {
         while (earlyOutputIx >= 0);
     }
 
+    /**
+     * Stops showing dumps that arrive in parts as still in progress. Call this when the script's run ends,
+     * because a run that is stopped never sends the last part of such a dump.
+     */
+    public endDumpsInParts() {
+        this.runEnded = true;
+
+        for (const table of this.dumpsInParts.values()) {
+            this.endDumpInParts(table);
+        }
+    }
+
+    private endDumpInParts(table: HTMLTableElement) {
+        if (!table.hasAttribute(ResultControls.dumpIdAttribute)) {
+            return;
+        }
+
+        table.removeAttribute(ResultControls.dumpIdAttribute);
+
+        // A dump that removes itself after a while does so counted from when it ended.
+        const group = table.closest(".group");
+        if (group) {
+            this.resultControls.removeWhenDue(group);
+        }
+    }
+
+    /**
+     * Adds a part of a dump, other than its first, to the table of that dump.
+     */
+    private appendPart(output: ScriptOutput) {
+        const part = output.part!;
+        const table = this.dumpsInParts.get(part.id);
+
+        if (!table) {
+            // The first part is not rendered yet; it can be waiting for output that was emitted before it.
+            const earlyParts = this.earlyParts.get(part.id);
+            if (earlyParts) earlyParts.push(output);
+            else this.earlyParts.set(part.id, [output]);
+            return;
+        }
+
+        if (output.body) {
+            const content = this.parseOutput(output.body);
+            const rows = Array.from(content.children);
+
+            (table.tBodies[0] ?? table.createTBody()).append(content);
+            this.resultControls.rowsAdded(table, rows);
+        }
+
+        const itemCount = table.tHead?.querySelector(".item-count");
+        if (itemCount && part.itemCountHtml) {
+            itemCount.innerHTML = part.itemCountHtml;
+        }
+
+        if (part.isLast) {
+            this.endDumpInParts(table);
+            this.dumpsInParts.delete(part.id);
+        }
+
+        this.outputAppended();
+    }
+
+    /**
+     * Finds the tables of dumps that are still arriving in parts, so that their later parts can be added
+     * to them, and adds the parts that already arrived.
+     */
+    private trackDumpsInParts(content: DocumentFragment) {
+        const tables = content.querySelectorAll<HTMLTableElement>(`table[${ResultControls.dumpIdAttribute}]`);
+
+        for (const table of Array.from(tables)) {
+            const dumpId = table.getAttribute(ResultControls.dumpIdAttribute)!;
+            this.dumpsInParts.set(dumpId, table);
+
+            const earlyParts = this.earlyParts.get(dumpId);
+            if (!earlyParts) continue;
+
+            this.earlyParts.delete(dumpId);
+            earlyParts.forEach(part => this.appendPart(part));
+        }
+
+        // The first part of a dump can arrive after its run ended, and its last part might never come.
+        // The dump still takes any later parts that do arrive.
+        if (this.runEnded) {
+            this.endDumpsInParts();
+        }
+    }
+
     protected mutateHtmlBeforeAppend(html: string) {
         return html;
     }
 
     protected beforeAppendHtml(documentFragment: DocumentFragment) {
         this.resultControls.bind(documentFragment);
+    }
+
+    /**
+     * Parses the HTML of output and prepares its elements for being shown.
+     */
+    private parseOutput(html: string): DocumentFragment {
+        const template = document.createElement("template");
+        template.innerHTML = html;
+
+        this.beforeAppendHtml(template.content);
+
+        return template.content;
+    }
+
+    /**
+     * Call after output was added to what is showing.
+     */
+    private outputAppended() {
+        if (this.scrollOnOutput) {
+            this.navigationControls.navigateBottom();
+        }
+
+        this.afterAppendHtml();
     }
 
     private appendHtml(html: string | null | undefined, elapsedMs?: number) {
@@ -108,16 +233,17 @@ export class DumpContainer implements IDisposable {
 
         html = this.mutateHtmlBeforeAppend(html);
 
-        const template = document.createElement("template");
-        template.innerHTML = html;
-
-        this.beforeAppendHtml(template.content);
+        const content = this.parseOutput(html);
 
         if (elapsedMs !== undefined && elapsedMs !== null) {
-            DumpContainer.stampElapsed(template.content, elapsedMs);
+            DumpContainer.stampElapsed(content, elapsedMs);
         }
 
-        const children = Array.from(template.content.children);
+        if (html.includes(ResultControls.dumpIdAttribute)) {
+            this.trackDumpsInParts(content);
+        }
+
+        const children = Array.from(content.children);
         if (!children.length)
             throw new Error("Empty DocumentFragment");
 
@@ -138,11 +264,7 @@ export class DumpContainer implements IDisposable {
         if (htmlToAppendToLastRenderedOutput) {
             this.lastRenderedOutput!.innerHTML = this.lastRenderedOutput!.innerHTML + htmlToAppendToLastRenderedOutput;
 
-            if (this.scrollOnOutput) {
-                this.navigationControls.navigateBottom();
-            }
-
-            this.afterAppendHtml();
+            this.outputAppended();
         }
 
         this.processRenderQueue();
@@ -227,11 +349,7 @@ export class DumpContainer implements IDisposable {
 
         this.element.append(...batch);
 
-        if (this.scrollOnOutput) {
-            this.navigationControls.navigateBottom()
-        }
-
-        this.afterAppendHtml();
+        this.outputAppended();
     }, 5);
 
     protected beforeClearOutput() {
@@ -253,6 +371,12 @@ export class DumpContainer implements IDisposable {
         if (reset) {
             this.lastOutputOrder = 0;
             this.earlyMessagesOutputQueue.splice(0);
+
+            // These are kept unless a new run starts, so that parts of a dump that was cleared away
+            // mid-run still find their table and do not pile up waiting for it.
+            this.dumpsInParts.clear();
+            this.earlyParts.clear();
+            this.runEnded = false;
         }
     }
 

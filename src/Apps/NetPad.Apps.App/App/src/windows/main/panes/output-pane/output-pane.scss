@@ -291,6 +291,11 @@ output-pane {
                 border-radius: 999px;
             }
 
+            // A dump that is still arriving in parts.
+            &[data-dump-id] > thead .item-count::after {
+                content: "\2026";
+            }
+
             .table-data-header > th,
             tbody > tr > th.property-name {
                 padding: 7px $cell-padding-x;
