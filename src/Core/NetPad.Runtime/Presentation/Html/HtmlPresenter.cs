@@ -35,8 +35,6 @@ public static class HtmlPresenter
         UpdateSerializerSettings(configFileValues.maxDepth, configFileValues.maxCollectionSerializeLength);
     }
 
-    public static bool IsDotNetTypeWithStringRepresentation(Type type) => HtmlSerializer.IsDotNetTypeWithStringRepresentation(type);
-
     public static void UpdateSerializerSettings(uint? maxDepth, uint? maxCollectionSerializeLength)
     {
         _htmlSerializerOptions.MaxDepth = maxDepth ?? PresentationSettings.MaxDepth;

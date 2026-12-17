@@ -115,14 +115,10 @@ public class ExternalProcessDumpSink : IDumpSink
             // When rendering objects or collections (ie. objects that are NOT rendered as strings)
             // they are rendered in an HTML block element that automatically pushes elements after it
             // to a new line. However when rendering strings (or objects that are rendered as strings)
-            // HTML renders them in-line. So here we detect that, and manually add a new line
-            bool shouldAddNewLineAfter =
-                options.Title == null || HtmlPresenter.IsDotNetTypeWithStringRepresentation(typeof(T));
-
-            if (shouldAddNewLineAfter)
-            {
-                options = options with { AppendNewLineToAllTextOutput = true };
-            }
+            // HTML renders them in-line. The new line is only added to output that is rendered as text,
+            // which is only known once it is rendered: a value's type does not tell, as what a value is
+            // dumped as can be changed (see Util.DumpTypeAs).
+            options = options with { AppendNewLineToAllTextOutput = true };
         }
 
         TrackWrite(_output?.WriteResultAsync(o, options));
