@@ -119,7 +119,8 @@ tbody tr:hover td {
     font-style: italic;
 }
 
-.cyclic-reference {
+.cyclic-reference,
+.value-replacement-failed {
     color: var(--danger);
     font-style: italic;
     font-weight: 500;

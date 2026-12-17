@@ -403,7 +403,46 @@ Length</kbd></kbd>.
 
 !> Setting these properties to a large number might cause performance problems.
 
-### In Code
+### What a Type Is Dumped As
 
-While **not** implemented yet, the plan is to give users the ability to use code to customize how objects are serialized
-and rendered.
+By default, an object is dumped as a table of its properties. A small, value-like type often reads better as one line of
+text. You can choose what values of a type are dumped as, and it applies wherever such a value is dumped: on its own, as a
+property, or as an item of a collection.
+
+For a type you own, add a `ToDump()` method. Return a string to dump the value as text, or any other object to dump that
+object in its place:
+
+```csharp
+record Money(decimal Amount, string Currency)
+{
+    object ToDump() => $"{Amount:N2} {Currency}";
+}
+
+record OrderLine(string Sku, int Quantity, Money Price);
+
+lines.Dump(); // The Price column shows "12.50 EUR", not a nested table
+```
+
+`ToDump()` is found by its name, so the type does not need to reference NetPad, and it can be private. A type that has a
+`ToDump()` method for LINQPad works the same way in NetPad.
+
+For a type you don't own, register a rule in your script. It applies until the script ends:
+
+```csharp
+Util.DumpTypeAsString<IPAddress>();                           // Dumped as its ToString()
+Util.DumpTypeAsString<Version>(v => $"v{v.Major}.{v.Minor}"); // Dumped as the text you return
+Util.DumpTypeAs<HttpResponseMessage>(r => new { r.StatusCode, r.ReasonPhrase });
+```
+
+A rule applies to the type and to types derived from it, and can be registered for an interface. For a value, the rule
+registered for its own type applies, or else the one for its nearest base class, or else the one for an interface it
+implements (the one registered last if there are several), or else its `ToDump()` method.
+
+- A collection of such a type is shown with one column, one value per row.
+- What is returned is itself dumped as its own type's rule says, unless it is of the same type as the value.
+- An HTML node that is returned, such as `TextNode.RawText("<b>12.50</b> EUR")`, is shown as HTML.
+- If `ToDump()` or a rule throws, what it threw is shown in place of the value, and the rest of the output is still
+  shown.
+
+!> In the console output of the [CLI](/wiki/CLI), a property or a collection item is matched to a rule by the type it is
+declared as, not by the type of its value.

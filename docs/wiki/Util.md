@@ -54,6 +54,15 @@ Dump formatted code snippets:
 Util.DumpCode("<h1>Hello</h1>");
 ```
 
+Choose what values of a type are dumped as, for the rest of the script (see
+[What a Type Is Dumped As](/wiki/Dump#what-a-type-is-dumped-as)):
+
+```csharp
+Util.DumpTypeAsString<IPAddress>();
+Util.DumpTypeAsString<Version>(v => $"v{v.Major}.{v.Minor}");
+Util.DumpTypeAs<HttpResponseMessage>(r => new { r.StatusCode, r.ReasonPhrase });
+```
+
 Render raw HTML:
 
 ```csharp

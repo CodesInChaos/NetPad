@@ -18,6 +18,7 @@ public static class HtmlPresenter
         {
             ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
             DoNotSerializeNonRootEmptyCollections = true,
+            ValueReplacement = DumpRules.GetReplacement,
             Converters =
             {
                 new ImageHtmlConverter(),
