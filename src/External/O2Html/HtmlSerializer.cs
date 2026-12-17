@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
 using O2Html.Converters;
@@ -25,6 +26,16 @@ public sealed class HtmlSerializer
 
     // Per instance, because each serializer has its own converters.
     private readonly ConcurrentDictionary<Type, HtmlConverter?> _converterCache = new();
+
+    // Per instance, because each serializer has its own options. A serializer is made for one serialization, so
+    // what it looked up stays as it was for the whole of it. Made when first needed, as most serializers replace nothing.
+    private ConcurrentDictionary<Type, Func<object, object?>?>? _replacementCache;
+    private Func<Type, Func<object, object?>?>? _getReplacement;
+
+    /// <summary>
+    /// The most times a value is replaced in a row, see <see cref="HtmlSerializerOptions.ValueReplacement"/>.
+    /// </summary>
+    public const int MaxReplacements = 8;
 
     private static readonly HashSet<Type> _numericTypes = new()
     {
@@ -123,18 +134,71 @@ public sealed class HtmlSerializer
 
         serializationScope = GetSerializationScope(serializationScope);
 
-        if (ShouldShortCircuit(obj, type, serializationScope, SerializerOptions, out var shortCircuitValue))
+        // Nothing is shown this deep, not even text, which is shown one level deeper than anything else. So there is
+        // no need to know what a value would be replaced with.
+        if (serializationScope.Depth > SerializerOptions.MaxDepth + 1)
+        {
+            return new MaxDepthReached(SerializerOptions.CssClasses.MaxDepthReached);
+        }
+
+        if (TryReplace(obj, out var replacement, out var failure))
+        {
+            return SerializeReplacement(obj, replacement, failure, serializationScope);
+        }
+
+        if (ShouldShortCircuit(obj, type, type, checkReferenceLoop: true, serializationScope, SerializerOptions, out var shortCircuitValue))
         {
             return shortCircuitValue!;
         }
 
-        var converter = GetConverter(type);
-        if (converter == null)
+        return GetConverterOrThrow(type).WriteHtml(obj, type, serializationScope, this);
+    }
+
+    /// <summary>
+    /// Serializes what a value is replaced with, see <see cref="TryReplace(object, Func{Type, Func{object, object}}, out object, out Exception)"/>.
+    /// </summary>
+    /// <param name="obj">The value that was replaced.</param>
+    /// <param name="replacement">What it was replaced with.</param>
+    /// <param name="failure">Why replacing it failed, if it did.</param>
+    /// <param name="serializationScope">The scope of <paramref name="obj"/>.</param>
+    private Node SerializeReplacement(object obj, object? replacement, Exception? failure, SerializationScope serializationScope)
+    {
+        if (failure != null)
         {
-            throw new HtmlSerializationException($"Could not find a {nameof(HtmlConverter)} for type: {type}");
+            return new ValueReplacementFailed(obj.GetType(), failure, SerializerOptions.CssClasses.ValueReplacementFailed);
         }
 
-        return converter.WriteHtml(obj, type, serializationScope, this);
+        if (replacement == null)
+        {
+            return new Null(SerializerOptions.CssClasses.Null);
+        }
+
+        // HTML is shown as it is, as it is when it is dumped itself.
+        if (replacement is Node node)
+        {
+            return node;
+        }
+
+        var replacementType = replacement.GetType();
+
+        // Text cannot lead back to anything, so text that a value is replaced with is shown even if the value
+        // itself is already being serialized. Anything else could lead back to the value, so the check for a
+        // reference loop is made on the value: what it is replaced with may well be new every time.
+        var replacementIsText = GetTypeCategory(replacementType) == TypeCategory.DotNetTypeWithStringRepresentation;
+
+        if (ShouldShortCircuit(
+                obj,
+                obj.GetType(),
+                replacementType,
+                checkReferenceLoop: !replacementIsText,
+                serializationScope,
+                SerializerOptions,
+                out var shortCircuitValue))
+        {
+            return shortCircuitValue!;
+        }
+
+        return GetConverterOrThrow(replacementType).WriteHtml(replacement, replacementType, serializationScope, this);
     }
 
     public void SerializeWithinTableRow<T>(TableRow tr, T? obj, Type type, SerializationScope? serializationScope = null)
@@ -147,10 +211,6 @@ public sealed class HtmlSerializer
             return;
         }
 
-        var converter = GetConverter(type);
-        if (converter == null)
-            throw new HtmlSerializationException($"Could not find a {nameof(HtmlConverter)} for type: {type}");
-
         serializationScope = GetSerializationScope(serializationScope);
 
         if (serializationScope.Depth > SerializerOptions.MaxDepth)
@@ -158,7 +218,121 @@ public sealed class HtmlSerializer
             return;
         }
 
-        converter.WriteHtmlWithinTableRow(tr, obj, type, serializationScope, this);
+        if (TryReplace(obj, out var replacement, out var failure))
+        {
+            // What a value is replaced with is not laid out in the columns of the value's type: it goes in a
+            // single cell.
+            this.AddAndGetValueCell(tr, replacement)
+                .SetTitle(obj.GetType().GetReadableName(true))
+                .AddChild(SerializeReplacement(obj, replacement, failure, serializationScope));
+
+            return;
+        }
+
+        GetConverterOrThrow(type).WriteHtmlWithinTableRow(tr, obj, type, serializationScope, this);
+    }
+
+    /// <summary>
+    /// Whether values of a type are replaced with something else before they are serialized, as
+    /// <see cref="HtmlSerializerOptions.ValueReplacement"/> says.
+    /// </summary>
+    public bool HasReplacement(Type type)
+    {
+        return GetReplacement(type) != null;
+    }
+
+    /// <summary>
+    /// Gets what a value is shown as, as <see cref="HtmlSerializerOptions.ValueReplacement"/> says: the value itself
+    /// if it is not replaced, or if replacing it fails.
+    /// </summary>
+    public object? GetReplacementOrSelf(object value)
+    {
+        return TryReplace(value, out var replacement, out var failure) && failure == null ? replacement : value;
+    }
+
+    private Func<object, object?>? GetReplacement(Type type)
+    {
+        var getReplacement = SerializerOptions.ValueReplacement;
+
+        return getReplacement == null
+            ? null
+            : LazyInitializer.EnsureInitialized(ref _replacementCache, () => new(concurrencyLevel: 1, capacity: 4))!
+                .GetOrAdd(type, getReplacement);
+    }
+
+    /// <summary>
+    /// Replaces a value as <see cref="HtmlSerializerOptions.ValueReplacement"/> says.
+    /// </summary>
+    private bool TryReplace(object value, out object? replacement, out Exception? failure)
+    {
+        if (SerializerOptions.ValueReplacement == null)
+        {
+            replacement = value;
+            failure = null;
+            return false;
+        }
+
+        return TryReplace(value, _getReplacement ??= GetReplacement, out replacement, out failure);
+    }
+
+    /// <summary>
+    /// Replaces a value with what <paramref name="getReplacement"/> gives for its type. A replacement is itself
+    /// replaced if its type is, up to <see cref="MaxReplacements"/> times, except when it is of the same type as what
+    /// it replaced: that would never end.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <param name="getReplacement">
+    /// Gets what to replace values of a type with, or null to keep them. Must not throw.
+    /// </param>
+    /// <param name="replacement">What the value is replaced with: the value itself if it is not replaced.</param>
+    /// <param name="failure">What replacing the value threw, if it did.</param>
+    /// <returns>
+    /// True if the value is shown as something other than itself, or replacing it failed. <paramref name="failure"/>
+    /// is then set if replacing it failed.
+    /// </returns>
+    public static bool TryReplace(
+        object value,
+        Func<Type, Func<object, object?>?> getReplacement,
+        out object? replacement,
+        out Exception? failure)
+    {
+        replacement = value;
+        failure = null;
+
+        for (var i = 0; i < MaxReplacements && replacement != null; i++)
+        {
+            var currentType = replacement.GetType();
+            var replace = getReplacement(currentType);
+
+            if (replace == null)
+            {
+                break;
+            }
+
+            try
+            {
+                replacement = replace(replacement);
+            }
+            catch (Exception ex)
+            {
+                replacement = null;
+                failure = ex;
+                return true;
+            }
+
+            if (replacement != null && replacement.GetType() == currentType)
+            {
+                break;
+            }
+        }
+
+        return !ReferenceEquals(replacement, value);
+    }
+
+    private HtmlConverter GetConverterOrThrow(Type type)
+    {
+        return GetConverter(type)
+               ?? throw new HtmlSerializationException($"Could not find a {nameof(HtmlConverter)} for type: {type}");
     }
 
     internal static TypeCategory GetTypeCategory(Type type)
@@ -243,9 +417,18 @@ public sealed class HtmlSerializer
     }
 
 
+    /// <param name="obj">The value being serialized.</param>
+    /// <param name="type">The type <paramref name="obj"/> is serialized as.</param>
+    /// <param name="shownType">The type of what is shown for <paramref name="obj"/>, which decides how deep it can be shown.</param>
+    /// <param name="checkReferenceLoop">Whether to check if <paramref name="obj"/> is already being serialized.</param>
+    /// <param name="serializationScope">The scope <paramref name="obj"/> is serialized in.</param>
+    /// <param name="htmlSerializerOptions">The serializer's options.</param>
+    /// <param name="shortCircuitValue">What to show in place of <paramref name="obj"/>, if it is not serialized.</param>
     private static bool ShouldShortCircuit<T>(
         T obj,
         Type type,
+        Type shownType,
+        bool checkReferenceLoop,
         SerializationScope serializationScope,
         HtmlSerializerOptions htmlSerializerOptions,
 #if NETSTANDARD2_1 || NETCOREAPP3_0_OR_GREATER
@@ -256,18 +439,17 @@ public sealed class HtmlSerializer
         shortCircuitValue = null;
 
         // Check #1: Check Max Depth
-        var isSimpleType = GetTypeCategory(type) == TypeCategory.DotNetTypeWithStringRepresentation;
+        var isSimpleType = GetTypeCategory(shownType) == TypeCategory.DotNetTypeWithStringRepresentation;
 
-        if ((!isSimpleType && serializationScope.Depth > htmlSerializerOptions.MaxDepth) ||
-            // Let's serialize values with string representations at the last depth level
-            (isSimpleType && serializationScope.Depth > htmlSerializerOptions.MaxDepth + 1))
+        // Values with string representations are serialized one level deeper, which the callers check for.
+        if (!isSimpleType && serializationScope.Depth > htmlSerializerOptions.MaxDepth)
         {
             shortCircuitValue = new MaxDepthReached(htmlSerializerOptions.CssClasses.MaxDepthReached);
             return true;
         }
 
         // Check #2: Check if we have a reference loop
-        if (!serializationScope.CheckAlreadySerializedOrAdd(obj))
+        if (!checkReferenceLoop || !serializationScope.CheckAlreadySerializedOrAdd(obj))
         {
             return false;
         }

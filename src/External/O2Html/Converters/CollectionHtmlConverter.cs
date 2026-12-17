@@ -60,12 +60,16 @@ public class CollectionHtmlConverter : HtmlConverter
 
         // The headers don't depend on the items, and are added first so that the table is complete
         // while the items are being read.
-        string headerRowText = GetHeaderRowText(enumerable, type);
+        string headerRowText = GetHeaderRowText(enumerable, type, htmlSerializer);
         Element infoHeader;
+        var columnCount = 1;
 
-        if (HtmlSerializer.GetTypeCategory(elementType) == TypeCategory.SingleObject)
+        // Items of a type that is replaced are each shown in a single cell, as what they are replaced with is not
+        // known before they are read.
+        if (HtmlSerializer.GetTypeCategory(elementType) == TypeCategory.SingleObject && !htmlSerializer.HasReplacement(elementType))
         {
             var properties = HtmlSerializer.GetReadableProperties(elementType);
+            columnCount = Math.Max(properties.Length, 1);
 
             if (properties.Any())
             {
@@ -97,7 +101,7 @@ public class CollectionHtmlConverter : HtmlConverter
                 .SetTitle(type.GetReadableName(true));
         }
 
-        var enumerationResult = AddRows(table, infoHeader, enumerable, _ => elementType, serializationScope, htmlSerializer);
+        var enumerationResult = AddRows(table, infoHeader, enumerable, _ => elementType, serializationScope, htmlSerializer, columnCount);
 
         return (table, enumerationResult.ItemsProcessed);
     }
@@ -112,15 +116,21 @@ public class CollectionHtmlConverter : HtmlConverter
     /// <param name="getItemType">Gets the type to serialize an item as.</param>
     /// <param name="serializationScope"></param>
     /// <param name="htmlSerializer"></param>
+    /// <param name="columnCount">
+    /// The number of columns of the table. An item shown in a single cell, such as a null or an item that is
+    /// replaced, spans them all.
+    /// </param>
     protected EnumerationResult AddRows(
         Table table,
         Element infoHeader,
         IEnumerable enumerable,
         Func<object?, Type> getItemType,
         SerializationScope serializationScope,
-        HtmlSerializer htmlSerializer)
+        HtmlSerializer htmlSerializer,
+        int columnCount = 1)
     {
         var max = htmlSerializer.SerializerOptions.MaxCollectionSerializeLength;
+        var colspan = columnCount > 1 ? columnCount.ToString() : null;
         var rootCollectionStarted = serializationScope.Depth == 0 ? htmlSerializer.RootCollectionStarted : null;
         CollectionProgress? progress = null;
 
@@ -140,6 +150,11 @@ public class CollectionHtmlConverter : HtmlConverter
             var tr = new TableRow();
 
             htmlSerializer.SerializeWithinTableRow(tr, item, getItemType(item), serializationScope);
+
+            if (colspan != null && tr.Children.Count == 1 && tr.Children[0] is Element onlyCell)
+            {
+                onlyCell.SetAttribute("colspan", colspan);
+            }
 
             if (progress == null)
             {
@@ -178,7 +193,12 @@ public class CollectionHtmlConverter : HtmlConverter
         }
     }
 
-    protected string GetHeaderRowText(IEnumerable collection, Type collectionType)
+    /// <param name="collection">The collection.</param>
+    /// <param name="collectionType">The type of the collection.</param>
+    /// <param name="htmlSerializer">
+    /// The serializer, which says what the key of a grouping is shown as if its type is replaced.
+    /// </param>
+    protected string GetHeaderRowText(IEnumerable collection, Type collectionType, HtmlSerializer htmlSerializer)
     {
         string headerRowText = "";
 
@@ -193,6 +213,11 @@ public class CollectionHtmlConverter : HtmlConverter
             if (keyProp != null)
             {
                 object? keyValue = keyProp.GetValue(collection);
+
+                if (keyValue != null)
+                {
+                    keyValue = htmlSerializer.GetReplacementOrSelf(keyValue);
+                }
 
                 string? keyValueStr = null;
 
