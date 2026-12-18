@@ -3,6 +3,7 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using NetPad.Common;
 using NetPad.Compilation;
+using NetPad.Compilation.Scripts;
 using NetPad.Configuration;
 using NetPad.Data;
 using NetPad.DotNet;
@@ -24,6 +25,10 @@ public partial class ExternalScriptRunner
 
     private async Task<DeploymentDirectory?> BuildAndDeployAsync(RunOptions runOptions, bool noCache, bool forceRebuild)
     {
+        // The files the script loads, for what is built. The fingerprint of the deployment directory has them as
+        // they are when it is taken, which is the same unless one of them changes in between.
+        var loads = ScriptLoads.Of(_script);
+
         var deploymentDirectory = noCache
             ? _deploymentCache.CreateTempDeploymentDirectory()
             : _deploymentCache.GetOrCreateDeploymentDirectory(_script, forceRebuild);
@@ -33,7 +38,7 @@ public partial class ExternalScriptRunner
             return deploymentDirectory;
         }
 
-        var deployDependencies = await BuildAsync(runOptions);
+        var deployDependencies = await BuildAsync(runOptions, loads);
         if (deployDependencies == null)
         {
             // Nothing is going to be deployed to the directory, and the caller is not told of it
@@ -43,7 +48,11 @@ public partial class ExternalScriptRunner
 
         // A deployment made while a reference has files missing must not be reused. Once the files are back,
         // nothing the cache goes by has changed, so it would go on being used without them.
-        if (deployDependencies.FilesAreMissing && !deploymentDirectory.IsTemporary)
+        // Nor one of files the script loads that changed after the fingerprint was taken: what it has is not what
+        // the fingerprint says.
+        var loadsChanged = !loads.HasSameFilesAs(deployDependencies.ParsingResult.ExpandedUserCode?.Loads);
+
+        if ((deployDependencies.FilesAreMissing || loadsChanged) && !deploymentDirectory.IsTemporary)
         {
             DeleteUnusedDirectory(deploymentDirectory);
             deploymentDirectory = _deploymentCache.CreateTempDeploymentDirectory();
@@ -60,13 +69,15 @@ public partial class ExternalScriptRunner
         Try.Run(() => Directory.Delete(deploymentDirectory.Path, true));
     }
 
-    private async Task<DeployDependencies?> BuildAsync(RunOptions runOptions)
+    private async Task<DeployDependencies?> BuildAsync(RunOptions runOptions, ScriptLoads loads)
     {
         var references = new List<Reference>();
         var additionalCode = new SourceCodeCollection();
 
-        // Add script references
-        references.AddRange(_script.Config.References);
+        // Add script references, and the references of the files the script loads with #load directives
+        var scriptReferences = ScriptLoads.ReferencesOf(_script, loads);
+
+        references.AddRange(scriptReferences);
 
         // TODO find another way. 2 issues with this:
         // 1. It increases build time because it has to resolve dependency graph of package, download missing...etc
@@ -102,7 +113,7 @@ public partial class ExternalScriptRunner
 
         // An assembly the script references brings along what its .deps.json file says it depends on, and a
         // folder is all its assemblies and what they depend on
-        var fileDependencies = _script.Config.References
+        var fileDependencies = scriptReferences
             .Select(reference => (Reference: reference, Dependencies: AssemblyFileDependencies.ResolveFor(reference)!))
             .Where(x => x.Dependencies != null)
             .ToArray();
@@ -161,7 +172,7 @@ public partial class ExternalScriptRunner
             var errors = compilationResult
                 .Diagnostics
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
-                .Select(d => DiagnosticsHelper.ReduceStacktraceLineNumbers(d, parsingResult.UserProgramStartLineNumber));
+                .Select(d => DiagnosticsHelper.FormatUserProgramDiagnostic(d, parsingResult));
 
             var notices = warnings
                 .Concat(fileDependencies.SelectMany(x => x.Dependencies.GetCompilationHints(

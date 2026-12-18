@@ -12,8 +12,24 @@ public class GetSemanticHighlightsQuery(Guid scriptId, OmniSharpSemanticHighligh
             var omniSharpRequest = request.Input;
 
             omniSharpRequest.FileName = server.Project.UserProgramFilePath;
+            omniSharpRequest.Range = server.ToOmniSharp(omniSharpRequest.Range);
 
-            return await server.OmniSharpServer.SendAsync<OmniSharpSemanticHighlightResponse>(omniSharpRequest, cancellationToken);
+            var response = await server.OmniSharpServer.SendAsync<OmniSharpSemanticHighlightResponse>(omniSharpRequest, cancellationToken);
+
+            if (response?.Spans != null && server.LoadedCode != null)
+            {
+                response.Spans = response.Spans
+                    .Where(s => !server.TouchesLoadedCode(s.StartLine, s.StartColumn, s.EndLine, s.EndColumn))
+                    .ToArray();
+
+                foreach (var span in response.Spans)
+                {
+                    span.StartColumn = server.EditorColumnOf(span.StartLine, span.StartColumn);
+                    span.EndColumn = server.EditorColumnOf(span.EndLine, span.EndColumn);
+                }
+            }
+
+            return response;
         }
     }
 }

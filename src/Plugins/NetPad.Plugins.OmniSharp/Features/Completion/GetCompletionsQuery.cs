@@ -13,7 +13,20 @@ public class GetCompletionsQuery(Guid scriptId, OmniSharpCompletionRequest omniS
 
             omniSharpRequest.FileName = server.Project.UserProgramFilePath;
 
-            return await server.OmniSharpServer.SendAsync<OmniSharpCompletionResponse>(omniSharpRequest, cancellationToken);
+            // The editor has a #load directive there, not what OmniSharp has
+            if (!server.TryMoveToOmniSharp(omniSharpRequest))
+            {
+                return null;
+            }
+
+            var response = await server.OmniSharpServer.SendAsync<OmniSharpCompletionResponse>(omniSharpRequest, cancellationToken);
+
+            foreach (var item in response?.Items ?? [])
+            {
+                server.MoveToEditor(item);
+            }
+
+            return response;
         }
     }
 }

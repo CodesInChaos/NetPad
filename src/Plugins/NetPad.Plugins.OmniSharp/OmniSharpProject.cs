@@ -1,4 +1,5 @@
 using NetPad.Assemblies;
+using NetPad.Compilation.Scripts;
 using NetPad.Configuration;
 using NetPad.Data;
 using NetPad.DotNet;
@@ -86,7 +87,8 @@ public class OmniSharpProject : DotNetCSharpProject
         {
             var wanted = new HashSet<Reference>();
 
-            foreach (var reference in Script.Config.References)
+            // With what the files the script loads with #load directives reference
+            foreach (var reference in ScriptLoads.ReferencesOf(Script))
             {
                 // A folder is not something a project can reference; its assemblies are. Nor is an assembly file
                 // that is not there or is not an assembly. Its project may not be built yet, and once it is, the

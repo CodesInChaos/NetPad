@@ -58,15 +58,17 @@ public partial class ClientServerScriptRunner
 
         // 1. Compute fingerprint for the effective code being run
         var effectiveCode = runOptions.SpecificCodeToRun ?? _script.Code;
+        var loads = ScriptLoads.Of(_script);
         var fingerprintHash = ScriptFingerprint.Create(
             effectiveCode,
             _script.Config.Namespaces,
-            _script.Config.References,
+            ScriptLoads.ReferencesOf(_script, loads),
             _script.Config.Kind,
             _script.Config.TargetFrameworkVersion,
             _script.Config.OptimizationLevel,
             _script.Config.UseAspNet,
-            _script.DataConnection?.Id
+            _script.DataConnection?.Id,
+            loads
         ).CalculateHash();
 
         // 2. Try compilation cache, a local copy avoids TOCTOU if another thread invalidates it
@@ -77,6 +79,9 @@ public partial class ClientServerScriptRunner
 
         ScriptDependencies dependencies;
         ParseAndCompileResult parseCompileResult;
+
+        // Whether what is compiled is what the fingerprint says, so that it can be used again for the fingerprint
+        var reusable = true;
 
         if (compilationCacheHit)
         {
@@ -109,12 +114,15 @@ public partial class ClientServerScriptRunner
 
             parseCompileResult = result;
 
+            // Not when a file the script loads changed after the fingerprint was taken
+            reusable = loads.HasSameFilesAs(result.ParsingResult.ExpandedUserCode?.Loads);
+
             // Cache only successful compilations. And not while a reference has files missing: restoring them
             // changes nothing the fingerprint covers, so a cached entry would go on leaving them out.
             var filesAreMissing = dependencies.References
                 .Any(r => r.AssemblyFileDependencies?.MissingFiles.Count > 0);
 
-            if (result.CompilationResult.Success && !filesAreMissing)
+            if (result.CompilationResult.Success && !filesAreMissing && reusable)
             {
                 _compilationCache = new CompilationCacheEntry(fingerprintHash, result, dependencies);
             }
@@ -127,7 +135,7 @@ public partial class ClientServerScriptRunner
             var errors = compilationResult
                 .Diagnostics
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
-                .Select(d => DiagnosticsHelper.ReduceStacktraceLineNumbers(d, parsingResult.UserProgramStartLineNumber));
+                .Select(d => DiagnosticsHelper.FormatUserProgramDiagnostic(d, parsingResult));
 
             var notices = dependencies.Warnings.Concat(dependencies.CompilationHints).ToArray();
 
@@ -161,7 +169,7 @@ public partial class ClientServerScriptRunner
         // Capture values, fields can be nulled by InvalidateDeploymentState() on event bus thread
         var lastDeployedHash = _lastDeployedFingerprintHash;
         var lastDeploy = _lastScriptDeploy;
-        bool deploymentCurrent = lastDeployedHash == fingerprintHash;
+        bool deploymentCurrent = reusable && lastDeployedHash == fingerprintHash;
 
         // Shared deps: skip if deployment is current and directory exists
         if (!deploymentCurrent || !_workingDirectory.SharedDependenciesDirectory.Exists())
@@ -188,7 +196,7 @@ public partial class ClientServerScriptRunner
         }
 
         // Update deployment state
-        _lastDeployedFingerprintHash = fingerprintHash;
+        _lastDeployedFingerprintHash = reusable ? fingerprintHash : null;
         _lastScriptDeploy = new ScriptDeployState(scriptDir, scriptAssemblyFilePath);
 
         string[] inPlaceDependencyFiles = dependencies.References

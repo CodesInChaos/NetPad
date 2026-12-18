@@ -11,6 +11,7 @@
     - [Data Connections](wiki/Data-Connections)
     - [Dump](wiki/Dump)
     - [Editor](wiki/Editor)
+    - [Loading Files](wiki/Loading-Files)
     - [NuGet & Assemblies](wiki/NuGet-&-Assemblies)
     - [Styling](wiki/Styling)
     - [Util](wiki/Util)

@@ -1,3 +1,4 @@
+using NetPad.Compilation.Scripts;
 using NetPad.DotNet.CodeAnalysis;
 
 namespace NetPad.Compilation;
@@ -26,6 +27,12 @@ public class CodeParsingResult(
     /// Additional code to add to the runnable program.
     /// </summary>
     public SourceCodeCollection? AdditionalCodeProgram { get; } = additionalCodeProgram;
+
+    /// <summary>
+    /// The user's code with the code of the files it loads with <c>#load</c> directives put in, which is the code
+    /// of <see cref="UserProgram"/>. Null for code that cannot load files, such as SQL.
+    /// </summary>
+    public ExpandedScriptCode? ExpandedUserCode { get; init; }
 
     /// <summary>
     /// The line number on which the <see cref="UserProgram"/> code starts.

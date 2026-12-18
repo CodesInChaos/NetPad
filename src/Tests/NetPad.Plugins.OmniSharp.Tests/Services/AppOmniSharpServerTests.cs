@@ -7,6 +7,7 @@ using Moq;
 using NetPad.Apps.ProcessSetup;
 using NetPad.Common;
 using NetPad.Compilation;
+using NetPad.Compilation.Scripts;
 using NetPad.Compilation.Scripts.Dependencies;
 using NetPad.Configuration;
 using NetPad.Data.Metadata;
@@ -14,11 +15,15 @@ using NetPad.DotNet;
 using NetPad.Events;
 using NetPad.ExecutionModel;
 using NetPad.Plugins.OmniSharp.Events;
+using NetPad.Plugins.OmniSharp.Features;
+using ModifiedFileResponse = NetPad.Plugins.OmniSharp.Features.Common.FileOperation.ModifiedFileResponse;
 using NetPad.Plugins.OmniSharp.Services;
 using NetPad.Scripts;
 using NetPad.Scripts.Events;
 using NetPad.DotNet.References;
 using OmniSharp;
+using OmniSharp.Models;
+using OmniSharp.Models.Diagnostics;
 using OmniSharp.Models.Events;
 using OmniSharp.Stdio;
 
@@ -290,6 +295,216 @@ public sealed class AppOmniSharpServerTests : IDisposable
         {
             Directory.Delete(folder, recursive: true);
             _server.Project.ProjectDirectoryPath.DeleteIfExists();
+        }
+    }
+
+    [Fact]
+    public void A_New_Using_After_The_Scripts_Usings_Goes_At_The_End_Of_The_Last_One()
+    {
+        var setup = Path.Combine(Path.GetTempPath(), $"netpad-load-{Guid.NewGuid():N}.csx");
+        File.WriteAllText(setup, "var x = 1;");
+        try
+        {
+            var code = $"#load \"{setup}\"\nusing System.Text;\nvar o = new JsonSerializerOptions();";
+            _server.LoadedCode = ScriptLoads.Find(code, null).Expand(code);
+
+            // As OmniSharp has the 'using System.Text.Json;' code action: in place of the space before the loaded
+            // statements, which are on the line of the last using directive
+            var addUsing = new LinePositionSpanTextChange
+            {
+                NewText = "\r\nusing System.Text.Json;\n\n", StartLine = 2, StartColumn = 19, EndLine = 2, EndColumn = 20
+            };
+
+            var change = Assert.Single(_server.WithoutLoadedCode([addUsing]));
+            Assert.Equal("using System.Text.Json;\n\n", change.NewText);
+            Assert.Equal((2, 19, 2, 19), (change.StartLine, change.StartColumn, change.EndLine, change.EndColumn));
+
+            // As OmniSharp has formatting the code: a line break there, which the editor's line does not need
+            var lineBreak = new LinePositionSpanTextChange
+            {
+                NewText = "\n", StartLine = 2, StartColumn = 19, EndLine = 2, EndColumn = 20
+            };
+
+            Assert.Empty(_server.WithoutLoadedCode([lineBreak]));
+            Assert.False(_server.TryMoveToEditor([new ModifiedFileResponse(_server.Project.UserProgramFilePath) { Changes = [lineBreak] }]));
+        }
+        finally
+        {
+            File.Delete(setup);
+        }
+    }
+
+    [Fact]
+    public void A_Completion_That_Adds_A_Using_After_The_Scripts_Usings_Adds_It_As_The_Editor_Takes_It()
+    {
+        var setup = Path.Combine(Path.GetTempPath(), $"netpad-load-{Guid.NewGuid():N}.csx");
+        File.WriteAllText(setup, "var x = 1;");
+        try
+        {
+            var code = $"#load \"{setup}\"\nusing System.Text;\nvar o = new JsonSerializerOpt";
+            _server.LoadedCode = ScriptLoads.Find(code, null).Expand(code);
+
+            var item = new global::OmniSharp.Models.v1.Completion.CompletionItem
+            {
+                Label = "JsonSerializerOptions",
+                TextEdit = new LinePositionSpanTextChange
+                {
+                    NewText = "JsonSerializerOptions", StartLine = 3, StartColumn = 13, EndLine = 3, EndColumn = 30
+                },
+                AdditionalTextEdits =
+                [
+                    new LinePositionSpanTextChange
+                    {
+                        NewText = "\r\nusing System.Text.Json;\n\n", StartLine = 2, StartColumn = 19, EndLine = 2, EndColumn = 20
+                    },
+                    // Nothing a completion makes, but code the editor does not have
+                    new LinePositionSpanTextChange
+                    {
+                        NewText = "y", StartLine = 2, StartColumn = 25, EndLine = 2, EndColumn = 26
+                    }
+                ]
+            };
+
+            _server.MoveToEditor(item);
+
+            var addUsing = Assert.Single(item.AdditionalTextEdits);
+            Assert.Equal("using System.Text.Json;\n\n", addUsing.NewText);
+            Assert.Equal((3, 13, 3, 30), (item.TextEdit!.StartLine, item.TextEdit.StartColumn, item.TextEdit.EndLine, item.TextEdit.EndColumn));
+        }
+        finally
+        {
+            File.Delete(setup);
+        }
+    }
+
+    [Fact]
+    public void Code_After_The_Loaded_Statements_On_The_Using_Line_Is_Where_The_Editor_Has_It()
+    {
+        var setup = Path.Combine(Path.GetTempPath(), $"netpad-load-{Guid.NewGuid():N}.csx");
+        File.WriteAllText(setup, "var x = 1;");
+        try
+        {
+            var code = $"#load \"{setup}\"\nusing System.Text; Console.WriteLine(x);";
+            _server.LoadedCode = ScriptLoads.Find(code, null).Expand(code);
+
+            var editorColumn = "using System.Text; ".Length + 1;
+            var omniSharpColumn = "using System.Text; var x = 1; ".Length + 1;
+
+            // A request there, such as for completions, is not one in loaded code
+            var request = new Request { Line = 2, Column = editorColumn };
+            Assert.True(_server.TryMoveToOmniSharp(request));
+            Assert.Equal(omniSharpColumn, request.Column);
+
+            // And what OmniSharp finds there goes back to it
+            var diagnostic = new DiagnosticLocation
+            {
+                Line = 2, Column = omniSharpColumn, EndLine = 2, EndColumn = omniSharpColumn + 7, LogLevel = "Error"
+            };
+            var moved = Assert.Single(_server.WithLoadedCodeErrorsOnTheirLine([diagnostic]));
+            Assert.Equal((editorColumn, editorColumn + 7), (moved.Column, moved.EndColumn));
+
+            var usage = new QuickFix { Line = 2, Column = omniSharpColumn, EndLine = 2, EndColumn = omniSharpColumn + 7 };
+            Assert.Equal(editorColumn, Assert.Single(_server.WithLoadedCodeOnItsLine([usage])).Column);
+        }
+        finally
+        {
+            File.Delete(setup);
+        }
+    }
+
+    [Fact]
+    public void Changes_To_Code_Other_Than_OmniSharps_Are_Filtered_With_Where_Its_Loads_Went()
+    {
+        var setup = Path.Combine(Path.GetTempPath(), $"netpad-load-{Guid.NewGuid():N}.csx");
+        File.WriteAllText(setup, "var x = 1;");
+        try
+        {
+            var code = $"#load \"{setup}\"\nusing System.Text;\nConsole.WriteLine(x);";
+            _server.LoadedCode = ScriptLoads.Find(code, null).Expand(code);
+
+            // The editor's code, with a using directive more than OmniSharp has, as a request to format it can have
+            var buffer = $"#load \"{setup}\"\nusing System.Text;\nusing System.Linq;\nConsole.WriteLine(x);";
+            var expanded = _server.ExpandLoads(buffer);
+
+            // The space before the loaded statements, now on line 3, made a line break
+            var lineBreak = new LinePositionSpanTextChange
+            {
+                NewText = "\n", StartLine = 3, StartColumn = 19, EndLine = 3, EndColumn = 20
+            };
+
+            Assert.Empty(expanded.WithoutLoadedCode([lineBreak]));
+        }
+        finally
+        {
+            File.Delete(setup);
+        }
+    }
+
+    [Fact]
+    public void A_Completion_Item_Goes_Back_To_OmniSharp_As_OmniSharp_Gave_It()
+    {
+        var setup = Path.Combine(Path.GetTempPath(), $"netpad-load-{Guid.NewGuid():N}.csx");
+        File.WriteAllText(setup, "var x = 1;");
+        try
+        {
+            var code = $"#load \"{setup}\"\nusing System; Con";
+            _server.LoadedCode = ScriptLoads.Find(code, null).Expand(code);
+
+            // Completing 'Con' after the loaded statements, as OmniSharp has it
+            var omniSharpStart = "using System; var x = 1; ".Length + 1;
+            var item = new global::OmniSharp.Models.v1.Completion.CompletionItem
+            {
+                Label = "Console",
+                TextEdit = new LinePositionSpanTextChange
+                {
+                    NewText = "Console", StartLine = 2, StartColumn = omniSharpStart, EndLine = 2, EndColumn = omniSharpStart + 3
+                }
+            };
+
+            _server.MoveToEditor(item);
+            Assert.Equal("using System; ".Length + 1, item.TextEdit!.StartColumn);
+
+            // As it is sent to resolve it, or for what goes after it is put in
+            _server.MoveToOmniSharp(item);
+            Assert.Equal((omniSharpStart, omniSharpStart + 3), (item.TextEdit.StartColumn, item.TextEdit.EndColumn));
+        }
+        finally
+        {
+            File.Delete(setup);
+        }
+    }
+
+    [Fact]
+    public void Changes_To_Other_Files_Are_Not_Taken_For_Changes_To_Loaded_Code()
+    {
+        var setup = Path.Combine(Path.GetTempPath(), $"netpad-load-{Guid.NewGuid():N}.csx");
+        File.WriteAllText(setup, "var x = 1;");
+        try
+        {
+            var code = $"#load \"{setup}\"\nConsole.WriteLine(x);";
+            _server.LoadedCode = ScriptLoads.Find(code, null).Expand(code);
+
+            // On the line the loaded statements are on, but in another file, such as a data connection's
+            var otherFileChange = new LinePositionSpanTextChange
+            {
+                NewText = "Renamed", StartLine = 1, StartColumn = 5, EndLine = 1, EndColumn = 9
+            };
+
+            Assert.True(_server.TryMoveToEditor(
+                [new ModifiedFileResponse(Path.Combine(Path.GetTempPath(), "Other.cs")) { Changes = [otherFileChange] }]));
+            Assert.Equal((5, 9), (otherFileChange.StartColumn, otherFileChange.EndColumn));
+
+            var scriptChange = new LinePositionSpanTextChange
+            {
+                NewText = "Renamed", StartLine = 1, StartColumn = 5, EndLine = 1, EndColumn = 9
+            };
+
+            Assert.False(_server.TryMoveToEditor(
+                [new ModifiedFileResponse(_server.Project.UserProgramFilePath) { Changes = [scriptChange] }]));
+        }
+        finally
+        {
+            File.Delete(setup);
         }
     }
 

@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using OmniSharp.Models.Events;
 using NetPad.Apps.ProcessSetup;
 using NetPad.Compilation;
+using NetPad.Compilation.Scripts;
 using NetPad.Compilation.Scripts.Dependencies;
 using NetPad.Configuration;
 using NetPad.Data;
@@ -49,6 +50,9 @@ public class AppOmniSharpServer(
     private readonly List<EventSubscriptionToken> _subscriptionTokens = [];
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _bufferUpdateSemaphores = new();
     private readonly CodeParsingOptions _codeParsingOptions = new();
+    private readonly SemaphoreSlim _codeBufferUpdateLock = new(1, 1);
+    private readonly Dictionary<string, FileSystemWatcher> _loadedFileWatchers = [];
+    private Action? _onLoadedFileChanged;
     private IOmniSharpStdioServer? _omniSharpServer;
     private CancellationTokenSource? _backgroundTasksCts;
     private TaskCompletionSource? _projectLoadedTcs;
@@ -57,6 +61,13 @@ public class AppOmniSharpServer(
     private int _isRestarting;
 
     private CancellationToken BackgroundCancellationToken => _backgroundTasksCts?.Token ?? CancellationToken.None;
+
+    /// <summary>
+    /// The script's code as OmniSharp has it, with the code of the files the script loads with <c>#load</c>
+    /// directives put in. Null when the script has no <c>#load</c> directives, and OmniSharp has the script's code
+    /// as it is.
+    /// </summary>
+    public ExpandedScriptCode? LoadedCode { get; internal set; }
 
     public Guid ScriptId => environment.Script.Id;
 
@@ -139,6 +150,8 @@ public class AppOmniSharpServer(
         {
             eventBus.Unsubscribe(token);
         }
+
+        WatchLoadedFiles([]);
 
         await StopOmniSharpServerAsync();
 
@@ -574,6 +587,10 @@ public class AppOmniSharpServer(
 
             await SetPreprocessorSymbolsAsync();
             await NotifyOmniSharpServerProjectFileChangedAsync();
+
+            // Which #load directives count can depend on the symbols, in #if blocks
+            await UpdateOmniSharpCodeBufferAsync(publishCompletedEvent: false);
+
             await eventBus.PublishAsync(new OmniSharpAsyncBufferUpdateCompletedEvent(environment.Script.Id));
         });
 
@@ -755,6 +772,7 @@ public class AppOmniSharpServer(
     {
         _codeParsingOptions.IncludeAspNetUsings = environment.Script.Config.UseAspNet;
         var parsingResult = codeParser.Parse(environment.Script, options: _codeParsingOptions);
+        SetLoadedCode(parsingResult);
 
         var userCode = parsingResult.UserProgram.Code.Value;
         File.WriteAllText(Project.UserProgramFilePath,
@@ -774,15 +792,124 @@ public class AppOmniSharpServer(
         var script = environment.Script;
         _codeParsingOptions.IncludeAspNetUsings = script.Config.UseAspNet;
 
-        var parsingResult = codeParser.Parse(script, options: _codeParsingOptions);
-        await UpdateOmniSharpCodeBufferWithBootstrapperProgramAsync(parsingResult);
-        await UpdateOmniSharpCodeBufferWithUserProgramAsync(parsingResult);
+        IReadOnlyList<Reference> loadedReferencesBefore;
+
+        // One update at a time from parsing to OmniSharp having the code, so that what LoadedCode says is about the
+        // code OmniSharp has, when the script and a file it loads change at once
+        await _codeBufferUpdateLock.WaitAsync();
+        try
+        {
+            var parsingResult = codeParser.Parse(script, options: _codeParsingOptions);
+            loadedReferencesBefore = LoadedCode?.Loads.References ?? [];
+            SetLoadedCode(parsingResult);
+            await UpdateOmniSharpCodeBufferWithBootstrapperProgramAsync(parsingResult);
+            await UpdateOmniSharpCodeBufferWithUserProgramAsync(parsingResult);
+        }
+        finally
+        {
+            _codeBufferUpdateLock.Release();
+        }
+
+        // A #load directive that was added, removed or changed, or a loaded file that changed, can change what the
+        // script references
+        if (!loadedReferencesBefore.ToHashSet().SetEquals(LoadedCode?.Loads.References ?? []))
+        {
+            await SyncScriptReferencesAsync(afterRun: false);
+        }
 
         if (publishCompletedEvent)
         {
             await eventBus.PublishAsync(new OmniSharpAsyncBufferUpdateCompletedEvent(environment.Script.Id));
         }
     }
+
+    private void SetLoadedCode(CodeParsingResult parsingResult)
+    {
+        LoadedCode = parsingResult.ExpandedUserCode;
+        // Every file a directive names, so that one the script cannot load yet is picked up when it is fixed or made
+        WatchLoadedFiles(LoadedCode?.Loads.Paths.ToHashSet() ?? []);
+    }
+
+    /// <summary>
+    /// Watches the files the script loads with <c>#load</c> directives, so that OmniSharp gets what they have
+    /// when one of them is changed, outside NetPad as a rule, and not only the next time the script is.
+    /// </summary>
+    private void WatchLoadedFiles(HashSet<string> filePaths)
+    {
+        lock (_loadedFileWatchers)
+        {
+            foreach (var path in _loadedFileWatchers.Keys.Where(p => !filePaths.Contains(p)).ToArray())
+            {
+                _loadedFileWatchers[path].Dispose();
+                _loadedFileWatchers.Remove(path);
+            }
+
+            if (_omniSharpServer == null)
+            {
+                return;
+            }
+
+            foreach (var path in filePaths.Where(p => !_loadedFileWatchers.ContainsKey(p)))
+            {
+                if (!Directory.Exists(Path.GetDirectoryName(path)))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+                    {
+                        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName
+                    };
+
+                    // An editor that saves a file can change it several times in a row
+                    var onChanged = _onLoadedFileChanged ??= new Func<Task>(UpdateAfterLoadedFileChangedAsync)
+                        .DebounceAsync();
+
+                    watcher.Changed += (_, _) => onChanged();
+                    watcher.Created += (_, _) => onChanged();
+                    watcher.Deleted += (_, _) => onChanged();
+                    watcher.Renamed += (_, _) => onChanged();
+                    watcher.EnableRaisingEvents = true;
+
+                    _loadedFileWatchers.Add(path, watcher);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not watch loaded file {Path} for changes", path);
+                }
+            }
+        }
+    }
+
+    private async Task UpdateAfterLoadedFileChangedAsync()
+    {
+        if (_omniSharpServer == null || _backgroundTasksCts is not { IsCancellationRequested: false })
+        {
+            return;
+        }
+
+        try
+        {
+            await UpdateOmniSharpCodeBufferAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to update OmniSharp after a loaded file changed");
+        }
+    }
+
+    /// <summary>
+    /// The script's code as the editor has it.
+    /// </summary>
+    internal string ScriptCode => environment.Script.Code;
+
+    /// <summary>
+    /// Code of the script as the editor has it, made into the code OmniSharp has, with what the script loads with
+    /// <c>#load</c> directives put in. Null when the script loads nothing.
+    /// </summary>
+    internal ExpandedScriptCode? ExpandLoads(string code) => LoadedCode?.Loads.Expand(code);
 
     private async Task UpdateOmniSharpCodeBufferWithUserProgramAsync(CodeParsingResult parsingResult)
     {

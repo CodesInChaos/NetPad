@@ -9,10 +9,21 @@ public class ResolveCompletionQuery(Guid scriptId, CompletionItem completionItem
     {
         public async Task<OmniSharpCompletionResolveResponse?> Handle(ResolveCompletionQuery request, CancellationToken cancellationToken)
         {
-            return await server.OmniSharpServer.SendAsync<OmniSharpCompletionResolveResponse>(new OmniSharpCompletionResolveRequest
+            // The item as the editor has it, from completions
+            var item = request.Input.ToOmniSharpCompletionItem();
+            server.MoveToOmniSharp(item);
+
+            var response = await server.OmniSharpServer.SendAsync<OmniSharpCompletionResolveResponse>(new OmniSharpCompletionResolveRequest
             {
-                Item = request.Input.ToOmniSharpCompletionItem()
+                Item = item
             }, cancellationToken);
+
+            if (response?.Item != null)
+            {
+                server.MoveToEditor(response.Item);
+            }
+
+            return response;
         }
     }
 }

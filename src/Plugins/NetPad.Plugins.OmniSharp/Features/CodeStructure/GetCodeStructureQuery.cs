@@ -8,10 +8,32 @@ public class GetCodeStructureQuery(Guid scriptId) : OmniSharpScriptQuery<CodeStr
     {
         public async Task<CodeStructureResponse?> Handle(GetCodeStructureQuery request, CancellationToken cancellationToken)
         {
-            return await server.OmniSharpServer.SendAsync<CodeStructureResponse>(new OmniSharpCodeStructureRequest
+            var response = await server.OmniSharpServer.SendAsync<CodeStructureResponse>(new OmniSharpCodeStructureRequest
             {
                 FileName = server.Project.UserProgramFilePath
             }, cancellationToken);
+
+            if (response?.Elements != null && server.LoadedCode != null)
+            {
+                MoveToEditor(response.Elements);
+            }
+
+            return response;
+        }
+
+        // A loaded file declares no types or members, but code of the script's can be on the line its statements
+        // were put on
+        private void MoveToEditor(IEnumerable<CodeStructureResponse.CodeElement> elements)
+        {
+            foreach (var element in elements)
+            {
+                foreach (var (name, range) in element.Ranges.ToArray())
+                {
+                    element.Ranges[name] = server.ToEditor(range);
+                }
+
+                MoveToEditor(element.Children);
+            }
         }
     }
 }

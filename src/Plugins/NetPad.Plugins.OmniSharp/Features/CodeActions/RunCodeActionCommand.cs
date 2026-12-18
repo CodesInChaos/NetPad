@@ -24,6 +24,8 @@ public class RunCodeActionCommand(Guid scriptId, OmniSharpRunCodeActionRequest i
             var omniSharpRequest = request.Input;
 
             omniSharpRequest.FileName = server.Project.UserProgramFilePath;
+            server.MoveToOmniSharp(omniSharpRequest);
+            omniSharpRequest.Selection = server.ToOmniSharp(omniSharpRequest.Selection);
 
             var responseJson = await server.OmniSharpServer.SendAsync<JsonNode>(omniSharpRequest, cancellationToken);
 
@@ -33,6 +35,18 @@ public class RunCodeActionCommand(Guid scriptId, OmniSharpRunCodeActionRequest i
             }
 
             RunCodeActionResponse? response = DeserializeOmniSharpResponse(responseJson);
+
+            // An action that would change code of a file the script loads, such as the declaration of a function
+            // a loaded file declares, is not done: the change can only be made in the loaded file, and the rest of
+            // the action without it would break the script
+            if (response?.Changes != null && !server.TryMoveToEditor(response.Changes.OfType<ModifiedFileResponse>()))
+            {
+                return new RunCodeActionResponse
+                {
+                    Changes = [],
+                    ErrorMessage = "This would change code of a file the script loads with #load: change it there."
+                };
+            }
 
             return response;
         }

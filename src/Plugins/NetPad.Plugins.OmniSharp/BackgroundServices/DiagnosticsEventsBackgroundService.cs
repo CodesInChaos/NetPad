@@ -1,3 +1,4 @@
+using NetPad.Plugins.OmniSharp.Features;
 using System.Text.Json;
 using NetPad.Apps.UiInterop;
 using NetPad.Events;
@@ -42,6 +43,11 @@ public class DiagnosticsEventsBackgroundService(
                 if (results.Length == 0)
                 {
                     return;
+                }
+
+                foreach (var result in results)
+                {
+                    result.QuickFixes = server.WithLoadedCodeErrorsOnTheirLine(result.QuickFixes);
                 }
 
                 diagnostics.Results = results;

@@ -12,6 +12,13 @@ public class GetCodeActionsQuery(Guid scriptId, OmniSharpGetCodeActionsRequest i
             var omniSharpRequest = request.Input;
 
             omniSharpRequest.FileName = server.Project.UserProgramFilePath;
+            omniSharpRequest.Selection = server.ToOmniSharp(omniSharpRequest.Selection);
+
+            // The editor has a #load directive there, not what OmniSharp has
+            if (!server.TryMoveToOmniSharp(omniSharpRequest))
+            {
+                return null;
+            }
 
             return await server.OmniSharpServer.SendAsync<OmniSharpGetCodeActionsResponse>(omniSharpRequest, cancellationToken);
         }
