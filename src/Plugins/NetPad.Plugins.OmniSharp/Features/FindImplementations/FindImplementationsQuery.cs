@@ -13,7 +13,20 @@ public class FindImplementationsQuery(Guid scriptId, OmniSharpFindImplementation
 
             omniSharpRequest.FileName = server.Project.UserProgramFilePath;
 
-            return await server.OmniSharpServer.SendAsync<OmniSharpQuickFixResponse>(omniSharpRequest, cancellationToken);
+            // The editor has a #load directive there, not what OmniSharp has
+            if (!server.TryMoveToOmniSharp(omniSharpRequest))
+            {
+                return null;
+            }
+
+            var response = await server.OmniSharpServer.SendAsync<OmniSharpQuickFixResponse>(omniSharpRequest, cancellationToken);
+
+            if (response?.QuickFixes != null)
+            {
+                response.QuickFixes = server.WithLoadedCodeOnItsLine(response.QuickFixes);
+            }
+
+            return response;
         }
     }
 }

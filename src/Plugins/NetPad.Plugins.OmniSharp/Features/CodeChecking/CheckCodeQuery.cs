@@ -1,4 +1,5 @@
 using MediatR;
+using OmniSharp.Models.Diagnostics;
 
 namespace NetPad.Plugins.OmniSharp.Features.CodeChecking;
 
@@ -13,7 +14,12 @@ public class CheckCodeQuery(Guid scriptId, OmniSharpCodeCheckRequest input)
 
             omniSharpRequest.FileName = server.Project.UserProgramFilePath;
 
-            return await server.OmniSharpServer.SendAsync<OmniSharpQuickFixResponse>(omniSharpRequest, cancellationToken);
+            // As diagnostics, which say how severe they are, for what is found in loaded code
+            var response = await server.OmniSharpServer.SendAsync<DiagnosticResult>(omniSharpRequest, cancellationToken);
+
+            return response == null
+                ? null
+                : new OmniSharpQuickFixResponse(server.WithLoadedCodeErrorsOnTheirLine(response.QuickFixes ?? []));
         }
     }
 }

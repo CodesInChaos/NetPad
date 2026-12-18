@@ -1,5 +1,12 @@
 import {CancellationToken, editor, languages, Range} from "monaco-editor";
-import {ICodeActionProvider, ICommandProvider, IScriptService, ISession, MonacoEditorUtil} from "@application";
+import {
+    ICodeActionProvider,
+    ICommandProvider,
+    INotificationService,
+    IScriptService,
+    ISession,
+    MonacoEditorUtil
+} from "@application";
 import {Converter, TextChangeUtil} from "../utils";
 import * as api from "../api";
 import {FeatureProvider} from "./feature-provider";
@@ -16,7 +23,8 @@ export class OmniSharpCodeActionProvider extends FeatureProvider implements ICod
 
     constructor(
         @ISession private readonly session: ISession,
-        @IScriptService private readonly scriptService: IScriptService) {
+        @IScriptService private readonly scriptService: IScriptService,
+        @INotificationService private readonly notificationService: INotificationService) {
         super();
     }
 
@@ -105,6 +113,11 @@ export class OmniSharpCodeActionProvider extends FeatureProvider implements ICod
         const versionBeforeRequest = model.getVersionId();
 
         const response = await this.omnisharpService.runCodeAction(scriptId, runRequest, MonacoEditorUtil.abortSignalFrom(10000));
+
+        if (response?.errorMessage) {
+            this.notificationService.notify(response.errorMessage, "Notice", {severity: "Warning", scriptId: scriptId});
+            return;
+        }
 
         if (!response || !response.changes || versionBeforeRequest !== model.getVersionId()) {
             return;

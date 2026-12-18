@@ -10,8 +10,17 @@ public class FormatRangeQuery(Guid scriptId, OmniSharpFormatRangeRequest omniSha
         public async Task<OmniSharpFormatRangeResponse?> Handle(FormatRangeQuery request, CancellationToken cancellationToken)
         {
             request.Input.FileName = server.Project.UserProgramFilePath;
+            server.MoveToOmniSharp(request.Input);
+            request.Input.EndColumn = server.OmniSharpColumnOf(request.Input.EndLine, request.Input.EndColumn);
 
-            return await server.OmniSharpServer.SendAsync<OmniSharpFormatRangeResponse>(request.Input, cancellationToken);
+            var response = await server.OmniSharpServer.SendAsync<OmniSharpFormatRangeResponse>(request.Input, cancellationToken);
+
+            if (response != null)
+            {
+                response.Changes = server.WithoutLoadedCode(response.Changes);
+            }
+
+            return response;
         }
     }
 }

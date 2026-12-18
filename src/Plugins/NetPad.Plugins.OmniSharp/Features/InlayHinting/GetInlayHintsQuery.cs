@@ -20,14 +20,28 @@ public class GetInlayHintsQuery(Guid scriptId, OmniSharpInlayHintRequest input)
             omniSharpRequest.Location = new Location
             {
                 FileName = server.Project.UserProgramFilePath,
-                Range = new OmniSharpRange
+                Range = server.ToOmniSharp(new OmniSharpRange
                 {
                     Start = omniSharpRequest.Location.Range.Start,
                     End = omniSharpRequest.Location.Range.End
-                }
+                })
             };
 
-            return await server.OmniSharpServer.SendAsync<OmniSharpInlayHintResponse>(omniSharpRequest, cancellationToken);
+            var response = await server.OmniSharpServer.SendAsync<OmniSharpInlayHintResponse>(omniSharpRequest, cancellationToken);
+
+            if (response?.InlayHints != null && server.LoadedCode != null)
+            {
+                response.InlayHints = response.InlayHints
+                    .Where(h => !server.IsLoadedCode(h.Position.Line, h.Position.Column))
+                    .Select(h => h with
+                    {
+                        Position = server.ToEditor(h.Position),
+                        TextEdits = server.WithoutLoadedCode(h.TextEdits)
+                    })
+                    .ToList();
+            }
+
+            return response;
         }
     }
 }

@@ -3366,6 +3366,7 @@ export interface IGetCodeActionsRequest extends IRequest {
 
 export class RunCodeActionResponse implements IRunCodeActionResponse {
     changes?: FileOperationResponse[] | undefined;
+    errorMessage?: string | undefined;
 
     constructor(data?: IRunCodeActionResponse) {
         if (data) {
@@ -3383,6 +3384,7 @@ export class RunCodeActionResponse implements IRunCodeActionResponse {
                 for (let item of _data["changes"])
                     this.changes!.push(FileOperationResponse.fromJS(item));
             }
+            this.errorMessage = _data["errorMessage"];
         }
     }
 
@@ -3400,6 +3402,7 @@ export class RunCodeActionResponse implements IRunCodeActionResponse {
             for (let item of this.changes)
                 data["changes"].push(item ? item.toJSON() : <any>undefined);
         }
+        data["errorMessage"] = this.errorMessage;
         return data;
     }
 
@@ -3413,6 +3416,7 @@ export class RunCodeActionResponse implements IRunCodeActionResponse {
 
 export interface IRunCodeActionResponse {
     changes?: FileOperationResponse[] | undefined;
+    errorMessage?: string | undefined;
 }
 
 export abstract class FileOperationResponse implements IFileOperationResponse {

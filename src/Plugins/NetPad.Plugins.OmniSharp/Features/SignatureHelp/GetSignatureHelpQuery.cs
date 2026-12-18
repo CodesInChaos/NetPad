@@ -13,6 +13,12 @@ public class GetSignatureHelpQuery(Guid scriptId, OmniSharpSignatureHelpRequest 
 
             omniSharpRequest.FileName = server.Project.UserProgramFilePath;
 
+            // The editor has a #load directive there, not what OmniSharp has
+            if (!server.TryMoveToOmniSharp(omniSharpRequest))
+            {
+                return null;
+            }
+
             return await server.OmniSharpServer.SendAsync<OmniSharpSignatureHelpResponse>(omniSharpRequest, cancellationToken);
         }
     }

@@ -9,12 +9,27 @@ public class GetCompletionAfterInsertQuery(Guid scriptId, CompletionItem input)
     {
         public async Task<OmniSharpCompletionAfterInsertResponse?> Handle(GetCompletionAfterInsertQuery request, CancellationToken cancellationToken)
         {
-            var omniSharpRequest = request.Input;
+            // The item as the editor has it, from completions
+            var item = request.Input.ToOmniSharpCompletionItem();
+            server.MoveToOmniSharp(item);
 
-            return await server.OmniSharpServer.SendAsync<OmniSharpCompletionAfterInsertResponse>(new OmniSharpCompletionAfterInsertRequest
+            var response = await server.OmniSharpServer.SendAsync<OmniSharpCompletionAfterInsertResponse>(new OmniSharpCompletionAfterInsertRequest
             {
-                Item = omniSharpRequest.ToOmniSharpCompletionItem()
+                Item = item
             }, cancellationToken);
+
+            if (response?.Changes != null)
+            {
+                response.Changes = server.WithoutLoadedCode(response.Changes);
+            }
+
+            // Where the cursor goes
+            if (response is { Line: { } line, Column: { } column })
+            {
+                response.Column = server.EditorColumnOf(line, column);
+            }
+
+            return response;
         }
     }
 }
