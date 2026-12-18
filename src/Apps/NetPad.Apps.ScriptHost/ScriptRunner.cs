@@ -26,6 +26,9 @@ public class ScriptRunner
     {
         Util.Stopwatch.Reset();
 
+        // The last run's rules were removed when it ended, but a thread it left running may have registered more.
+        DumpRules.Reset();
+
         Util.SetUserScript(new UserScript(
             message.ScriptId,
             message.ScriptName,
@@ -86,6 +89,8 @@ public class ScriptRunner
         }
         finally
         {
+            // Dump rules hold the script's delegates and types, which would keep its assemblies loaded.
+            DumpRules.Reset();
             GcUtil.CollectAndWait();
         }
     }

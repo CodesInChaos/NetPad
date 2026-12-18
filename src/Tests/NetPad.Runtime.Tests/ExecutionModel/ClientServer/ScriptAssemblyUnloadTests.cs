@@ -20,6 +20,7 @@ public class ScriptAssemblyUnloadTests : IDisposable
                                        enum Color { Red, Green }
                                        class Tagged { public Color Color { get; set; } = Color.Green; }
                                        struct Point { public int X { get; set; } public int Y { get; set; } }
+                                       class Priced { public decimal Amount { get; set; } = 3; object ToDump() => $"{Amount} EUR"; }
                                        class PairConverter : HtmlConverter
                                        {
                                            public override bool CanConvert(Type type) => type == typeof(KeyValuePair<sbyte, char>);
@@ -57,6 +58,7 @@ public class ScriptAssemblyUnloadTests : IDisposable
         Console.SetOut(_originalOut);
         Console.SetIn(_originalIn);
         DumpExtension.UseSink(new NullDumpSink());
+        DumpRules.Reset();
 
         try
         {
@@ -107,6 +109,35 @@ public class ScriptAssemblyUnloadTests : IDisposable
     }
 
     [Fact]
+    public void LoadContextIsCollectedAfterARunThatDumpsATypeWithAToDumpMethod()
+    {
+        var path = CompileScript("new Priced().Dump(); new List<Priced> { new() }.Dump();");
+
+        var contextReference = RunInLoadContext(path);
+
+        Assert.Contains(Bodies(), b => b.Contains("3&nbsp;EUR"));
+        Assert.False(IsAliveAfterCollecting(contextReference));
+    }
+
+    [Fact]
+    public void LoadContextIsCollectedOnceTheDumpRulesOfARunAreReset()
+    {
+        var path = CompileScript("""Util.DumpTypeAsString<Item>(i => $"item {i.Id}"); new Item { Id = 7 }.Dump();""");
+
+        var contextReference = RunInLoadContext(path);
+
+        Assert.Contains(Bodies(), b => b.Contains("item&nbsp;7"));
+
+        // The rule holds the script's delegate and type: they keep the context loaded until the rules are reset,
+        // as the script host does after every run.
+        Assert.True(IsAliveAfterCollecting(contextReference));
+
+        DumpRules.Reset();
+
+        Assert.False(IsAliveAfterCollecting(contextReference));
+    }
+
+    [Fact]
     public void LoadContextIsCollectedAfterARunThatSerializesWithItsOwnConverter()
     {
         var path = CompileScript(
@@ -127,11 +158,20 @@ public class ScriptAssemblyUnloadTests : IDisposable
         Assert.False(IsAliveAfterCollecting(contextReference));
     }
 
+    /// <summary>
+    /// The HTML of each output written.
+    /// </summary>
+    private IEnumerable<string> Bodies()
+    {
+        return _output.Select(ClientServerDumpSinkTests.BodyOf);
+    }
+
     private string CompileScript(string statement)
     {
         var code = $"""
                     using System;
                     using System.Collections.Generic;
+                    using NetPad.ExecutionModel.ScriptServices;
                     using NetPad.Presentation;
                     using O2Html;
                     using O2Html.Dom;

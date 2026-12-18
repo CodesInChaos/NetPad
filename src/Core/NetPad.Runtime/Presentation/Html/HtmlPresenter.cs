@@ -18,6 +18,7 @@ public static class HtmlPresenter
         {
             ReferenceLoopHandling = ReferenceLoopHandling.IgnoreAndSerializeCyclicReference,
             DoNotSerializeNonRootEmptyCollections = true,
+            ValueReplacement = DumpRules.GetReplacement,
             Converters =
             {
                 new ImageHtmlConverter(),
@@ -34,8 +35,6 @@ public static class HtmlPresenter
 
         UpdateSerializerSettings(configFileValues.maxDepth, configFileValues.maxCollectionSerializeLength);
     }
-
-    public static bool IsDotNetTypeWithStringRepresentation(Type type) => HtmlSerializer.IsDotNetTypeWithStringRepresentation(type);
 
     public static void UpdateSerializerSettings(uint? maxDepth, uint? maxCollectionSerializeLength)
     {

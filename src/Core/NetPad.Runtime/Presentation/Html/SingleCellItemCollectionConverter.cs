@@ -32,7 +32,7 @@ public abstract class SingleCellItemCollectionConverter<TItem> : CollectionHtmlC
 
         var table = new Table();
 
-        var infoHeader = table.Head.AddAndGetHeading(GetHeaderRowText(enumerable, type));
+        var infoHeader = table.Head.AddAndGetHeading(GetHeaderRowText(enumerable, type, htmlSerializer));
 
         table.Head.ChildElements.Single()
             .AddClass(htmlSerializer.SerializerOptions.CssClasses.TableInfoHeader)

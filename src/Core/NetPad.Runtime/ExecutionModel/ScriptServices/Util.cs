@@ -149,6 +149,57 @@ public static partial class Util
     }
 
     /// <summary>
+    /// From now until the script ends, values of type <typeparamref name="T"/>, and of types derived from it, are
+    /// dumped as text: what <paramref name="format"/> returns, or their <see cref="object.ToString"/> if it is null.
+    /// This applies wherever such a value is dumped, also as a property or as an item of a collection. Example:
+    /// <code>
+    /// Util.DumpTypeAsString&lt;IPAddress&gt;();
+    /// Util.DumpTypeAsString&lt;Version&gt;(v =&gt; $"v{v.Major}.{v.Minor}");
+    /// </code>
+    /// </summary>
+    /// <remarks>
+    /// A type you own can instead declare an instance method <c>object ToDump()</c>, which is found by its name. See
+    /// <see cref="DumpTypeAs{T}"/> for which rule applies when several do.
+    /// </remarks>
+    /// <param name="format">Formats a value as text. Null to use the value's <see cref="object.ToString"/>.</param>
+    /// <typeparam name="T">The type. Can be a base class or an interface.</typeparam>
+    public static void DumpTypeAsString<T>(Func<T, string?>? format = null)
+    {
+        DumpRules.Register<T>(format ?? (value => value?.ToString()));
+    }
+
+    /// <summary>
+    /// From now until the script ends, values of type <typeparamref name="T"/>, and of types derived from it, are
+    /// dumped as what <paramref name="toDump"/> returns: text if it returns a string, or else the object it returns,
+    /// dumped in their place. This applies wherever such a value is dumped, also as a property or as an item of a
+    /// collection. Example:
+    /// <code>
+    /// Util.DumpTypeAs&lt;HttpResponseMessage&gt;(r =&gt; new { r.StatusCode, r.ReasonPhrase });
+    /// </code>
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A type you own can instead declare an instance method <c>object ToDump()</c>, which is found by its name, so
+    /// the type does not need to reference NetPad.
+    /// </para>
+    /// <para>
+    /// For a value, the rule registered for its own type applies, or else the one for its nearest base class, or
+    /// else the one for an interface it implements (the one registered last if there are several), or else its
+    /// <c>ToDump()</c> method. Registering a rule for a type again replaces the rule registered before.
+    /// </para>
+    /// <para>
+    /// What is returned is itself dumped as its own type's rule says, unless it is of the same type as the value.
+    /// If <paramref name="toDump"/> throws, what it threw is shown in place of the value.
+    /// </para>
+    /// </remarks>
+    /// <param name="toDump">Returns what to dump in place of a value.</param>
+    /// <typeparam name="T">The type. Can be a base class or an interface.</typeparam>
+    public static void DumpTypeAs<T>(Func<T, object?> toDump)
+    {
+        DumpRules.Register(toDump);
+    }
+
+    /// <summary>
     /// Dumps raw HTML to the results console. Example:
     /// <code>
     /// Util.RawHtml(XElement.Parse("<h1>Heading 1</h1>"));

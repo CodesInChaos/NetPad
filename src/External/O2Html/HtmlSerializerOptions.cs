@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace O2Html;
@@ -39,6 +40,24 @@ public class HtmlSerializerOptions
     public List<HtmlConverter> Converters { get; } = new();
 
     /// <summary>
+    /// <para>
+    /// Given the type of a value, returns a function that returns what to show in place of values of that type, or
+    /// null to show them as they are. The type is the type of the value itself, not the type it is declared as.
+    /// (Default: null)
+    /// </para>
+    /// <para>
+    /// What a value is replaced with is shown wherever the value would be: at the root, in a property, in a
+    /// collection. Collections of a type that is replaced are shown with one column. If the function throws, what
+    /// it threw is shown in place of the value. Its result is replaced in turn if its type is replaced, unless it
+    /// is of the same type as the value it replaced.
+    /// </para>
+    /// <para>
+    /// It is called once per type for each <see cref="HtmlSerializer"/>, and must not throw.
+    /// </para>
+    /// </summary>
+    public Func<Type, Func<object, object?>?>? ValueReplacement { get; set; }
+
+    /// <summary>
     /// CSS classes added to serialized HTML nodes.
     /// </summary>
     public CssClasses CssClasses { get; } = new();
@@ -61,6 +80,7 @@ public class CssClasses
     public const string DefaultEnumCssClass = "enum";
     public const string DefaultTemporalCssClass = "temporal";
     public const string DefaultNegativeCssClass = "negative";
+    public const string DefaultValueReplacementFailedCssClass = "value-replacement-failed";
 
     /// <summary>
     /// The CSS class added to null values. (Default: <see cref="DefaultNullCssClass"/>)
@@ -136,4 +156,10 @@ public class CssClasses
     /// The CSS class added to numeric value cells holding a value below zero. (Default: <see cref="DefaultNegativeCssClass"/>)
     /// </summary>
     public string Negative { get; set; } = DefaultNegativeCssClass;
+
+    /// <summary>
+    /// The CSS class added to what is shown for a value that could not be replaced, see
+    /// <see cref="HtmlSerializerOptions.ValueReplacement"/>. (Default: <see cref="DefaultValueReplacementFailedCssClass"/>)
+    /// </summary>
+    public string ValueReplacementFailed { get; set; } = DefaultValueReplacementFailedCssClass;
 }

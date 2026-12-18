@@ -48,12 +48,14 @@ output-pane {
         }
 
         .cyclic-reference,
-        .max-depth-reached {
+        .max-depth-reached,
+        .value-replacement-failed {
             font-style: italic;
             font-size: 11px;
         }
 
-        .cyclic-reference {
+        .cyclic-reference,
+        .value-replacement-failed {
             color: var(--err);
         }
 
