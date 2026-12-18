@@ -1,4 +1,5 @@
 using NetPad.Compilation;
+using NetPad.Compilation.Scripts;
 using NetPad.DotNet.CodeAnalysis;
 using NetPad.Exceptions;
 using NetPad.Scripts;
@@ -23,14 +24,25 @@ public class ClientServerCSharpCodeParser : ICodeParser
     public CodeParsingResult Parse(Script script, string? code = null, CodeParsingOptions? options = null)
     {
         var userCode = code ?? script.Code;
-        var userProgram = GetUserProgram(script, userCode, options);
+
+        // What the script loads with #load directives goes in with its code
+        var expandedCode = ScriptLoads.ExpandScript(script, userCode);
+        var userProgram = GetUserProgram(script, expandedCode?.Code ?? userCode, expandedCode?.Loads.Usings, options);
+
         var bootstrapperProgram = SourceCode.Parse(GetEmbeddedBootstrapperProgram());
         var additionalCode = options?.AdditionalCode.ToSourceCodeCollection();
 
-        return new CodeParsingResult(userProgram, bootstrapperProgram, additionalCode);
+        return new CodeParsingResult(userProgram, bootstrapperProgram, additionalCode)
+        {
+            ExpandedUserCode = expandedCode
+        };
     }
 
-    private static SourceCode GetUserProgram(Script script, string userCode, CodeParsingOptions? options)
+    private static SourceCode GetUserProgram(
+        Script script,
+        string userCode,
+        IEnumerable<string>? loadedUsings,
+        CodeParsingOptions? options)
     {
         SourceCode userProgram;
 
@@ -51,6 +63,9 @@ public class ClientServerCSharpCodeParser : ICodeParser
 
         // Add usings
         var usings = script.Config.Namespaces.ToHashSet();
+
+        // Those of the files the script loads with #load directives
+        usings.AddRange(loadedUsings ?? []);
 
         if (options?.AdditionalUsings != null)
         {

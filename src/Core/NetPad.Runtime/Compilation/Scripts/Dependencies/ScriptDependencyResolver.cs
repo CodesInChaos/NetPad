@@ -22,8 +22,8 @@ public class ScriptDependencyResolver(
         var references = new List<ReferenceDependency>();
         var code = new List<CodeDependency>();
 
-        // Add script references
-        references.AddRange(script.Config.References
+        // Add script references, and the references of the files the script loads with #load directives
+        references.AddRange(ScriptLoads.ReferencesOf(script)
             .Select(x => new ReferenceDependency(x, Dependant.Script, DependencyLoadStrategy.LoadInPlace)
             {
                 IncludeAssemblyFileDependencies = true

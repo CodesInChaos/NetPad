@@ -96,7 +96,7 @@ public class CodeController : ControllerBase
             var errors = compilationResult
                 .Diagnostics
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
-                .Select(d => DiagnosticsHelper.ReduceStacktraceLineNumbers(d, parsingResult.UserProgramStartLineNumber));
+                .Select(d => DiagnosticsHelper.FormatUserProgramDiagnostic(d, parsingResult));
 
             return StatusCode((int)HttpStatusCode.InternalServerError, new ErrorResult(string.Join("\n", errors)));
         }

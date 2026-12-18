@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using NetPad.Application;
 using NetPad.Common;
+using NetPad.Compilation.Scripts;
 using NetPad.DotNet;
 using NetPad.DotNet.References;
 using JsonSerializer = NetPad.Common.JsonSerializer;
@@ -24,7 +25,8 @@ public record ScriptFingerprint(
     DotNetFrameworkVersion TargetFrameworkVersion,
     OptimizationLevel OptimizationLevel,
     bool UseAspNet,
-    Guid? DataConnectionId
+    Guid? DataConnectionId,
+    string? LoadedFilesHash
 )
 {
     private static readonly JsonSerializerOptions _serializerOptions = new()
@@ -100,15 +102,18 @@ public record ScriptFingerprint(
     /// </returns>
     public static ScriptFingerprint Create(Script script)
     {
+        var loads = ScriptLoads.Of(script);
+
         return Create(
             script.Code,
             script.Config.Namespaces,
-            script.Config.References,
+            ScriptLoads.ReferencesOf(script, loads),
             script.Config.Kind,
             script.Config.TargetFrameworkVersion,
             script.Config.OptimizationLevel,
             script.Config.UseAspNet,
-            script.DataConnection?.Id
+            script.DataConnection?.Id,
+            loads
         );
     }
 
@@ -117,12 +122,15 @@ public record ScriptFingerprint(
     /// </summary>
     /// <param name="code">The script source code.</param>
     /// <param name="namespaces">The namespaces imported by the script.</param>
-    /// <param name="references">The assembly or package references used by the script.</param>
+    /// <param name="references">
+    /// The assembly or package references used by the script, with those of the files it loads.
+    /// </param>
     /// <param name="kind">The kind or execution type of the script.</param>
     /// <param name="targetFrameworkVersion">The .NET framework version targeted by the script.</param>
     /// <param name="optimizationLevel">The compiler optimization level.</param>
     /// <param name="useAspNet">Indicates whether the script uses ASP.NET features.</param>
     /// <param name="dataConnectionId">An optional identifier for the associated data connection.</param>
+    /// <param name="loads">The files the script loads with <c>#load</c> directives, if any.</param>
     /// <returns>
     /// A <see cref="ScriptFingerprint"/> that uniquely represents the provided script
     /// components and its configuration.
@@ -139,12 +147,16 @@ public record ScriptFingerprint(
         DotNetFrameworkVersion targetFrameworkVersion,
         OptimizationLevel optimizationLevel,
         bool useAspNet,
-        Guid? dataConnectionId
+        Guid? dataConnectionId,
+        ScriptLoads? loads = null
     )
     {
         var codeHash = HashCode(code);
         var nsHash = HashNamespaces(namespaces);
         var refHash = HashReferences(references);
+
+        // Null when nothing is loaded, so that the fingerprint of a script without loads stays what it was
+        var loadedFilesHash = loads?.Files.Count > 0 ? Sha256Hex(loads.Fingerprint) : null;
 
         // Include the NetPad.Runtime.dll last-write-time so that rebuilding the runtime
         // during development invalidates cached script deployments that bundle this DLL.
@@ -162,7 +174,8 @@ public record ScriptFingerprint(
             TargetFrameworkVersion: targetFrameworkVersion,
             OptimizationLevel: optimizationLevel,
             UseAspNet: useAspNet,
-            DataConnectionId: dataConnectionId
+            DataConnectionId: dataConnectionId,
+            LoadedFilesHash: loadedFilesHash
         );
     }
 
